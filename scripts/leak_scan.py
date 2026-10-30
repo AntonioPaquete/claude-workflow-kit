@@ -2,7 +2,7 @@
 """Scan a folder, and optionally its git history, for material that must not leave it. Read-only.
 
   python scripts/leak_scan.py [path] [--terms FILE] [--strict] [--git] [--publish]
-                              [--allow-email TEXT] [--allow-handle NAME] [--no-terms]
+                              [--allow-email TEXT] [--allow-handle NAME] [--allow-auto NAME] [--no-terms]
 
 path           folder to scan (default: the kit this script lives in)
 --terms        your terms file, one term per line ('#' starts a comment): clients, companies, colleagues,
@@ -17,11 +17,14 @@ path           folder to scan (default: the kit this script lives in)
 --allow-handle accept this exact GitHub handle in git metadata only (identity, author, committer, remote URLs),
                even where it contains a listed term such as your own name. Files, history changes and commit
                messages still get the full check, and a longer or spaced variant of the handle still fails.
+--allow-auto   don't treat this automatic value (your user, folder, host or domain name) as a term, for a
+               machine whose name is an ordinary word. Generic parts such as "laptop" or "desktop" in a
+               default Windows host name are skipped without it.
 
 Terms match ignoring case and accents: the term "acmecorp" also matches "Acme-Corp", "Acme Corp" and
 "a c m e c o r p". Terms shorter than eight characters only ignore - _ . between characters (so common
 words never match across a space); list spaced variants such as "acme corp" as separate terms. Also
-checked automatically: your OS user name, home folder, host and domain.
+checked automatically: your OS user name, home folder, host and domain, everywhere including git metadata.
 
 Besides terms, it looks for secrets, emails, UNC and home-folder paths, cloud hostnames,
 UUIDs, and (as REVIEW findings) dates, ticket-style ids, id-shaped tokens, long hex strings and IP addresses. Binary files
@@ -49,6 +52,8 @@ SAFE_EMAIL_DOMAINS = {"example.com", "example.org", "example.net"}
 SAFE_PREFIXES = {"SHA", "UTF", "ISO", "RFC", "CVE", "PEP", "MD", "TLS", "AES", "RSA"}
 SAFE_IPS = {"127.0.0.1", "0.0.0.0"}
 NOREPLY = "@users.noreply.github.com"
+# Parts of default machine names that identify nobody (LAPTOP-AB12CD, DESKTOP-..., WORKGROUP).
+GENERIC_NAME_PARTS = {"laptop", "desktop", "localhost", "workgroup", "macbook", "admin", "users", "local"}
 GIT = os.environ.get("LEAK_SCAN_GIT", "git")  # override only for testing
 
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})")
@@ -100,22 +105,27 @@ def read_terms(path):
     return [line.strip() for line in lines if line.strip() and not line.strip().startswith("#")]
 
 
-def automatic_terms():
-    """Your OS user name, home folder, host and domain, derived at run time and never stored."""
+def automatic_terms(allow=()):
+    """Your OS user name, home folder, host and domain, derived at run time and never stored.
+
+    Returns (values, patterns). Values in `allow` (any case) and generic name parts are left out."""
     getters = (getpass.getuser, lambda: Path.home().name, socket.gethostname,
                lambda: os.environ.get("USERDOMAIN", ""), lambda: os.environ.get("USERDNSDOMAIN", ""))
+    skip = {fold(a) for a in allow} | GENERIC_NAME_PARTS
     values = set()
     for getter in getters:
         try:
             values.add(getter().strip())
         except Exception:
             pass
-    patterns = []
-    for value in sorted(v for v in values if len(v) >= 4):
+    kept, patterns = [], []
+    for value in sorted(v for v in values if len(v) >= 4 and fold(v) not in skip):
+        kept.append(value)
         patterns.append(term_pattern(value, flexible=False))
         if re.search(r"[.\-_\s]", value):
-            patterns += [term_pattern(p, flexible=False, whole=True) for p in re.split(r"[.\-_\s]+", value) if len(p) >= 5]
-    return [p for p in patterns if p]
+            parts = [p for p in re.split(r"[.\-_\s]+", value) if len(p) >= 5 and fold(p) not in skip]
+            patterns += [term_pattern(p, flexible=False, whole=True) for p in parts]
+    return kept, [p for p in patterns if p]
 
 
 def shown(text, mask):
@@ -207,8 +217,8 @@ def check_git(root, listed, auto, allow, handles, add):
     elif not email_ok(identity["user.email"], allow):
         add("FAIL", "git identity email is not a noreply address", "git config", 0, identity["user.email"])
     for value in identity.values():
-        for hit in term_hits(without_handles(value, handles), listed):
-            add("FAIL", "listed term in the git identity", "git config", 0, hit)
+        for hit in term_hits(without_handles(value, handles), listed + auto):
+            add("FAIL", "listed or automatic term in the git identity", "git config", 0, hit)
 
     commits, status = 0, ""
     out, err = run_git(root, "log", "--all", "--format=%H%x1f%an%x1f%ae%x1f%cn%x1f%ce%x1f%s%x1f%b%x1e")
@@ -232,8 +242,8 @@ def check_git(root, listed, auto, allow, handles, add):
                                 ("committer email", c_email), ("message", subject + "\n" + body)):
                 if label != "message":
                     text = without_handles(text, handles)
-                for hit in term_hits(text, listed):
-                    add("FAIL", f"listed term in a commit {label}", where, 0, hit)
+                for hit in term_hits(text, listed + auto):
+                    add("FAIL", f"listed or automatic term in a commit {label}", where, 0, hit)
             for line in (subject + "\n" + body).splitlines():
                 for severity, rule, found in scan_line(line, [], []):
                     add(severity, f"{rule} in a commit message", where, 0, found)
@@ -247,14 +257,16 @@ def check_git(root, listed, auto, allow, handles, add):
                 if line.startswith("diff --git "):
                     path = "history:" + line.rsplit(" b/", 1)[-1]
                     continue
+                if line[:1] in ("+", "-", " ") and not line.startswith(("+++ ", "--- ")):
+                    line = line[1:]  # drop the diff marker: a "+" before a decorator line isn't an email
                 for severity, rule, found in scan_line(line, listed, auto):
                     add(severity, f"{rule} (in git history)", path, 0, found)
 
     out, _ = run_git(root, "remote", "-v")
     remotes = (out or "").strip().splitlines()
     for line in remotes:
-        for hit in term_hits(without_handles(line, handles), listed):
-            add("FAIL", "listed term in a git remote", "git remote", 0, hit)
+        for hit in term_hits(without_handles(line, handles), listed + auto):
+            add("FAIL", "listed or automatic term in a git remote", "git remote", 0, hit)
     return status or f"{commits} commit(s) checked", remotes
 
 
@@ -268,6 +280,8 @@ def main():
     parser.add_argument("--publish", action="store_true", help="--strict plus --git: run before anything is pushed")
     parser.add_argument("--allow-email", action="append", default=[], help="accept this email in git metadata")
     parser.add_argument("--allow-handle", action="append", default=[], help="accept this exact GitHub handle in git metadata")
+    parser.add_argument("--allow-auto", action="append", default=[],
+                        help="don't treat this automatic value (user, folder, host or domain name) as a term")
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")
     if args.publish:
@@ -288,7 +302,7 @@ def main():
         print("Use --no-terms only for a run of the patterns alone.")
         return 2
     listed = [p for p in (term_pattern(t) for t in terms) if p]
-    auto = automatic_terms()
+    auto_values, auto = automatic_terms(args.allow_auto)
 
     findings = set()
 
@@ -312,7 +326,7 @@ def main():
             binary += 1
             add("REVIEW", "binary file, content not fully scanned", rel.as_posix(), 0, f"{len(data)} bytes")
             low = data.lower()
-            for term in terms:
+            for term in terms + auto_values:
                 for encoding in ("utf-8", "utf-16-le"):
                     if term.lower().encode(encoding, "ignore") in low:
                         add("FAIL", "listed term inside a binary file", rel.as_posix(), 0, term)
@@ -329,7 +343,8 @@ def main():
         git_status, remotes = check_git(root, listed, auto, args.allow_email, args.allow_handle, add)
 
     print(f"Scanned {scanned} text file(s) under {root} ({binary} binary)")
-    print(f"Terms: {len(terms)} from {terms_path if terms_path else 'no terms file'}, plus your user name, home folder, host and domain")
+    print(f"Terms: {len(terms)} from {terms_path if terms_path else 'no terms file'}")
+    print(f"Automatic: {', '.join(auto_values) or 'none'} (your user, folder, host and domain; --allow-auto drops one)")
     if not terms:
         print("WARNING: --no-terms, so names of clients, companies, colleagues and projects are NOT checked.")
     if args.git:

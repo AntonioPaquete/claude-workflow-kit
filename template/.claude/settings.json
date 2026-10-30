@@ -10,6 +10,18 @@
           }
         ]
       }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 15,
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py\" || python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/git_guard.py\""
+          }
+        ]
+      }
     ]
   },
   "permissions": {
@@ -29,9 +41,6 @@
       "Bash(git pull:*)",
       "Bash(git -C * pull)",
       "Bash(git -C * pull *)",
-      "Bash(git branch:*)",
-      "Bash(git -C * branch)",
-      "Bash(git -C * branch *)",
       "Bash(git checkout:*)",
       "Bash(git -C * checkout)",
       "Bash(git -C * checkout *)",
@@ -44,9 +53,6 @@
       "Bash(git add:*)",
       "Bash(git -C * add)",
       "Bash(git -C * add *)",
-      "Bash(git stash:*)",
-      "Bash(git -C * stash)",
-      "Bash(git -C * stash *)",
       "Bash(git cherry-pick:*)",
       "Bash(git -C * cherry-pick)",
       "Bash(git -C * cherry-pick *)",
@@ -59,10 +65,18 @@
       "Bash(git clean:*)",
       "Bash(git -C * clean)",
       "Bash(git -C * clean *)",
-      "Bash(git tag:*)",
-      "Bash(git -C * tag)",
-      "Bash(git -C * tag *)",
-      "Bash(gh pr:*)"
+      "Bash(git rm:*)",
+      "Bash(git -C * rm)",
+      "Bash(git -C * rm *)",
+      "Bash(git mv:*)",
+      "Bash(git -C * mv)",
+      "Bash(git -C * mv *)",
+      "Bash(git am:*)",
+      "Bash(git -C * am)",
+      "Bash(git -C * am *)",
+      "Bash(git update-ref:*)",
+      "Bash(git -C * update-ref)",
+      "Bash(git -C * update-ref *)"
     ],
     "ask": []
   }

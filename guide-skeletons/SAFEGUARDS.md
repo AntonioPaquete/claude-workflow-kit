@@ -24,7 +24,7 @@
 
 ## Permission lists
 
-*What each deny and ask entry in `.claude/settings.json` protects, and the known ways around them.*
+*What each deny and ask entry in `.claude/settings.json` and the git guard (`git_policy`) protect, and the known ways around them.*
 
 ## Gaps found and closed
 
