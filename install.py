@@ -5,6 +5,10 @@ Dry-run by default: prints what would be created and writes nothing. With --appl
 the missing files. It never overwrites or deletes: a file that already exists and differs is
 reported as a CONFLICT and left untouched.
 
+The kit's version is recorded in .claude/workflow-kit-version on a fresh install. In a project that
+already has a CLAUDE.md, that file is held back (HOLD): record the version by hand once the kit's
+changes are merged, so a project never claims a version whose files it doesn't have.
+
   python install.py <target-dir> [--apply] [--crlf] [--no-seed] [--no-guides]
 """
 import argparse
@@ -19,6 +23,7 @@ SOURCES = (
     ("memory-seed", ".claude/memory-seed"),
 )
 SKIP_DIRS = {"__pycache__"}
+VERSION_FILE = Path(".claude/workflow-kit-version")
 SKIP_SUFFIXES = {".pyc"}
 
 
@@ -59,6 +64,13 @@ def write(source, destination, crlf):
         handle.write(data)
 
 
+def read_version(path):
+    try:
+        return path.read_text(encoding="utf-8").strip() or None
+    except OSError:
+        return None
+
+
 def placeholder_lines(path):
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -88,14 +100,22 @@ def main():
     skip = {name for name, flag in (("memory-seed", args.no_seed), ("guide-skeletons", args.no_guides)) if flag}
     entries, missing = plan(skip)
     rows = [(classify(source, target / rel), source, rel) for source, rel in entries]
+    if (target / "CLAUDE.md").exists():
+        rows = [("HOLD" if rel == VERSION_FILE and status == "CREATE" else status, source, rel)
+                for status, source, rel in rows]
+    kit_version = read_version(KIT / "template" / VERSION_FILE)
+    project_version = read_version(target / VERSION_FILE)
 
     print(f"Kit:    {KIT}")
     print(f"Target: {target} ({'exists' if target.is_dir() else 'will be created'})")
-    print(f"Mode:   {'APPLY' if args.apply else 'DRY RUN (writes nothing)'}\n")
+    print(f"Mode:   {'APPLY' if args.apply else 'DRY RUN (writes nothing)'}")
+    print(f"Version: kit {kit_version or 'unknown'}; project "
+          + (project_version or ("not recorded" if (target / "CLAUDE.md").exists() else "none yet")) + "\n")
     for status, _, rel in rows:
         print(f"  {status:<9} {rel.as_posix()}")
-    counts = {name: sum(status == name for status, _, _ in rows) for name in ("CREATE", "SAME", "CONFLICT")}
-    print(f"\nSummary: {counts['CREATE']} to create, {counts['SAME']} already identical, {counts['CONFLICT']} conflict(s)")
+    counts = {name: sum(status == name for status, _, _ in rows) for name in ("CREATE", "SAME", "CONFLICT", "HOLD")}
+    print(f"\nSummary: {counts['CREATE']} to create, {counts['SAME']} already identical, {counts['CONFLICT']} conflict(s)"
+          + (f", {counts['HOLD']} held back" if counts["HOLD"] else ""))
     for folder in missing:
         print(f"Not in the kit, skipped: {folder}/")
 
@@ -105,7 +125,15 @@ def main():
         for source, rel in conflicts:
             print(f'  diff -u "{target / rel}" "{source}"')
         if any(rel.as_posix() == ".claude/settings.json" for _, rel in conflicts):
-            print("  settings.json: add the SessionStart hook and the permissions.deny entries from the kit's file to yours.")
+            print("  settings.json: add the SessionStart and PreToolUse hooks and the permissions.deny entries from the kit's file to yours.")
+        if any(rel.as_posix() == ".claude/workflow.config.json" for _, rel in conflicts):
+            print("  workflow.config.json: add any keys yours lacks (git_policy, for one); keep your values.")
+    if project_version and kit_version and project_version != kit_version:
+        print(f"\nThe project records kit {project_version}. CHANGELOG.md lists what changed since; after merging,"
+              f" put {kit_version} in {VERSION_FILE.as_posix()}.")
+    if counts["HOLD"]:
+        print(f"\n{VERSION_FILE.as_posix()} held back: this project existed before. After merging the kit's changes,"
+              f" record the version by hand: put {kit_version} in that file.")
 
     if not args.apply:
         print(f"\nNothing written. Re-run with --apply to create the {counts['CREATE']} file(s) marked CREATE.")
@@ -124,13 +152,13 @@ def main():
     print(f"\nCreated {created} file(s)." + (f" {errors} error(s)." if errors else ""))
 
     left = {name: placeholder_lines(target / name) for name in ("CLAUDE.md", ".claude/workflow.config.json")}
-    print("Placeholder lines still to fill: " + ", ".join(f"{name} {n}" for name, n in left.items() if n))
+    print("Placeholder lines still to fill: " + (", ".join(f"{name} {n}" for name, n in left.items() if n) or "none"))
     print(
         "\nNext:\n"
         "  1. Open the project in VS Code and start a Claude Code session there.\n"
         "  2. Run /project-bootstrap and answer its questions.\n"
         "  3. Restart the session when it finishes: the SessionStart hook runs at session start.\n"
-        "The hook needs `python` (or `python3`) on PATH."
+        "The hooks need `python` (or `python3`) on PATH and, on Windows, Git Bash."
     )
     return 2 if errors else (1 if conflicts else 0)
 

@@ -44,7 +44,7 @@ Look for `[confirm]` flags never closed out, notes whose "final state" a later n
 
 - When two documents disagree and one read-only check would settle it (a query, a `git log`, a directory listing), run the check instead of reporting both sides.
 - Check any project-status claim live before writing it (a PR merged, a deploy done). Notes and memory are the trail, not the current state.
-- Compare the deny/ask block in the settings files with what the guides claim, and confirm each rule still matches a real command.
+- Compare the deny/ask block in the settings files and `git_policy` with what the guides claim, and confirm each rule still matches a real command. Spot-check the git guard with `python .claude/hooks/git_guard.py --check "<command>"` for any form the guides say is blocked or allowed.
 - A correction pass can itself become bloat: fix a stale line in place instead of appending a new dated block, and reserve a new block for genuinely new information.
 
 ## Step 4 - Context cost

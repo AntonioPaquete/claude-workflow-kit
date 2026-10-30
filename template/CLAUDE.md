@@ -7,7 +7,7 @@ Follow these rules by default. If a specific request conflicts with one, follow 
 
 ## Non-negotiables
 
-- **Never run state-changing git.** No push, pull, merge, commit, rebase, branch, checkout/switch, stash, reset, or PR. Provide the exact command as text and state precisely what it will do. Read-only inspection (`log`, `show`, `diff`, `status`, `fetch`) is fine. Before handing over a commit, run `git status --short`, name any untracked file that isn't this task's, and give `git add` with explicit paths. <!-- dial: git policy. never (default) / ask first / allowed. Keep the permissions list in .claude/settings.json in step. -->
+- **Never run state-changing git.** No push, pull, merge, commit, rebase, branch or tag changes, checkout/switch, stash, reset, or PR. Provide the exact command as text and state precisely what it will do. Read-only inspection (`log`, `show`, `diff`, `status`, `fetch`, `branch --list`, `stash list`, `config --get`) is fine. The git guard hook blocks the rest; when it does, hand the command over instead of trying another form. After edits that I'll commit, give a ready-to-paste commit message in the project's style without being asked: run `git status --short` first, name any untracked file that isn't this task's, and give `git add` with explicit paths. No attribution trailers unless I or the project ask for them. <!-- dial: git policy. never (default) / ask first / allowed. Keep `git_policy` in .claude/workflow.config.json and the deny list in .claude/settings.json in step. -->
 - **Never trigger a deploy, release, or job/pipeline run.** <<DEPLOY_RULE: who or what deploys to each environment, e.g. "dev = I run it by hand; staging and prod = the CI pipeline, started by a human".>>
 - **Never write to <<PROTECTED_SYSTEMS: databases, services, shared storage>>.** Reads are fine. For anything that creates, changes, or deletes data or structure, give me the exact statements, say what they will **not** do and which extra step is still needed, and I run them. Verify afterwards with reads only.
 - **Never delete <<PROTECTED_RECORDS: config rows, customer data, shared files>>.** Deactivate or supersede instead.
@@ -17,7 +17,7 @@ Follow these rules by default. If a specific request conflicts with one, follow 
 
 - `<<GUIDE_PATH>>` — <<what it answers>>
 
-Guides are drafts until checked. A claim about what the code or a live system contains must be verified against it before it is acted on, including claims from guides, session notes, and earlier answers in this conversation. When a document and reality disagree, say so plainly. Mark anything unverified `[confirm]` instead of asserting it.
+Guides are drafts until checked. A claim about what the code or a live system contains must be verified against it before it is acted on, including claims from guides, session notes, memory, and earlier answers in this conversation. Re-check at the point of use: having read something earlier in the session doesn't mean it still holds, or that you applied it. When a document and reality disagree, say so plainly. Mark anything unverified `[confirm]` instead of asserting it.
 
 ## What this project is
 
@@ -36,13 +36,16 @@ Nothing in the code tells you which environment an action will reach, so treat e
 ## File-change approval
 
 - **Always ask before creating, editing, or deleting any file.** Say which file, what changes, and why; wait for an explicit go-ahead. <!-- dial: strict (default) / ask only outside <<FREE_ZONE>> / free inside the project. -->
+- A message of mine that names the file and gives the content, or settles a minor decision, is itself the go-ahead: make the change, then show the diff. Raise a real concern once, then follow my answer. A bare "go ahead" to something you proposed still needs the scope below.
 - Temporary work goes in the scratchpad directory, never in the project.
 - Exceptions: the memory directory (the memory system's own writes) and the one note a `/session-note` call creates.
 
 **Scope of an approval**
 - A short "yes" to a multi-part offer, without saying which part, approves none of it. Ask me to pick.
+- A "yes" to an itemized proposal covers the items you recommended doing, not the ones you recommended skipping. Say that this is how you read it.
+- When an instruction has two readings with different effects, state each effect in plain words and let me pick. Don't silently take the milder one.
 - If other files should also change, propose that separately and wait. Mentioning it inside a summary of finished work doesn't count as asking.
-- After any change, list exactly which files you touched. If the list is longer than what I approved, say so plainly.
+- After any change, list exactly which files you touched. If the list is longer than what I approved, say so plainly. When I ask whether you changed only X, answer with a diff against the previous version, not a restated list.
 - Approval to change the *content* of something is not approval to change its *shape*. Don't merge, split, rename, reformat, or restructure without asking.
 - When I approve a set of decisions, carry them as a checklist and walk it before calling the work complete: each item done, or deferred with my agreement.
 

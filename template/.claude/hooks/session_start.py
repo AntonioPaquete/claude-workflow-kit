@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """SessionStart hook: inject a short orientation block into the session context.
 
-Reads .claude/workflow.config.json (keys and defaults in DEFAULTS), lists the headings of
-each configured guide and the newest session notes, and prints one JSON object in the
-SessionStart hook format. It never fails the session: problems are reported inside the
+Reads .claude/workflow.config.json (keys and defaults in DEFAULTS), states the git guard's
+policy, lists the headings of each configured guide and the newest session notes, and prints
+one JSON object in the SessionStart hook format. It never fails the session: problems are reported inside the
 injected text instead.
 
 Manual check:  python .claude/hooks/session_start.py --text [--project DIR] [--config FILE]
@@ -27,6 +27,7 @@ DEFAULTS = {
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6}) \S")
 DATED = re.compile(r"^\d{4}-\d{2}-\d{2}")
+GIT_POLICIES = ("never", "ask", "allowed")
 
 
 def load_config(path, problems):
@@ -83,6 +84,15 @@ def build(project, config_path):
     problems = []
     config = load_config(config_path, problems)
     out = [str(config["reminder"])]
+
+    guard = project / ".claude" / "hooks" / "git_guard.py"
+    policy = str(config.get("git_policy", "never")).strip().lower()
+    if guard.is_file():
+        out.append(f"Git guard: on, git_policy = {policy}")
+        if policy not in GIT_POLICIES:
+            problems.append(f"git_policy must be one of {', '.join(GIT_POLICIES)}; the guard treats {policy!r} as never")
+    elif "git_policy" in config:
+        problems.append("git_policy is set but .claude/hooks/git_guard.py is missing, so nothing enforces it")
 
     guides = config["guides"]
     if not isinstance(guides, list):
