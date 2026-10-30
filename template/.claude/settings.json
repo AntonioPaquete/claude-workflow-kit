@@ -1,0 +1,69 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "statusMessage": "Loading project orientation...",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\" || python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/session_start.py\""
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(git -C * push)",
+      "Bash(git -C * push *)",
+      "Bash(git commit:*)",
+      "Bash(git -C * commit)",
+      "Bash(git -C * commit *)",
+      "Bash(git merge:*)",
+      "Bash(git -C * merge)",
+      "Bash(git -C * merge *)",
+      "Bash(git rebase:*)",
+      "Bash(git -C * rebase)",
+      "Bash(git -C * rebase *)",
+      "Bash(git pull:*)",
+      "Bash(git -C * pull)",
+      "Bash(git -C * pull *)",
+      "Bash(git branch:*)",
+      "Bash(git -C * branch)",
+      "Bash(git -C * branch *)",
+      "Bash(git checkout:*)",
+      "Bash(git -C * checkout)",
+      "Bash(git -C * checkout *)",
+      "Bash(git switch:*)",
+      "Bash(git -C * switch)",
+      "Bash(git -C * switch *)",
+      "Bash(git reset:*)",
+      "Bash(git -C * reset)",
+      "Bash(git -C * reset *)",
+      "Bash(git add:*)",
+      "Bash(git -C * add)",
+      "Bash(git -C * add *)",
+      "Bash(git stash:*)",
+      "Bash(git -C * stash)",
+      "Bash(git -C * stash *)",
+      "Bash(git cherry-pick:*)",
+      "Bash(git -C * cherry-pick)",
+      "Bash(git -C * cherry-pick *)",
+      "Bash(git revert:*)",
+      "Bash(git -C * revert)",
+      "Bash(git -C * revert *)",
+      "Bash(git restore:*)",
+      "Bash(git -C * restore)",
+      "Bash(git -C * restore *)",
+      "Bash(git clean:*)",
+      "Bash(git -C * clean)",
+      "Bash(git -C * clean *)",
+      "Bash(git tag:*)",
+      "Bash(git -C * tag)",
+      "Bash(git -C * tag *)",
+      "Bash(gh pr:*)"
+    ],
+    "ask": []
+  }
+}

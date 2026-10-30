@@ -1,0 +1,8 @@
+{
+  "reminder": "Session start reminder: before substantive work, skim the guide headings below and open the relevant section, and check whether the session notes already cover the task in play.",
+  "guides": ["<<GUIDE_PATH_1>>"],
+  "notes_dir": "Session Notes",
+  "notes_recent": 12,
+  "max_headings_per_guide": 60,
+  "heading_depth": 3
+}
