@@ -1,3 +1,4 @@
+import os
 import shutil
 import socket
 import subprocess
@@ -16,6 +17,8 @@ scanner = load("leak_scan", SCAN)
 TOKEN = "gh" + "p_" + "Q" * 36
 EMAIL = "someone" + "@" + "acme-mail" + ".org"
 WIN_HOME = "C:" + "\\" + "Users" + "\\" + "someone" + "\\work"
+NOREPLY_EMAIL = "kit-tester" + "@users.noreply.github.com"
+WEB_COMMITTER = "noreply" + "@" + "github.com"
 
 
 class Scan(unittest.TestCase):
@@ -109,34 +112,61 @@ class GitHistory(unittest.TestCase):
         self.root = Path(self.tmp.name) / "repo"
         self.root.mkdir()
         self.terms = Path(self.tmp.name) / "terms.txt"
-        self.terms.write_text("acmecorp\n", encoding="utf-8")
+        self.terms.write_text("acmecorp\nkitwright\n", encoding="utf-8")
         self.git("init", "-q")
 
     def tearDown(self):
         self.tmp.cleanup()
 
-    def git(self, *args):
-        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True)
+    def git(self, *args, env=None):
+        subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True,
+                       env=dict(os.environ, **(env or {})))
 
-    def commit(self, email, message):
-        (self.root / "f.md").write_text(message, encoding="utf-8")
+    def commit(self, email, message, name="Kit Tester", committer=None, content=None):
+        (self.root / "f.md").write_text(message if content is None else content, encoding="utf-8")
         self.git("config", "user.name", "Kit Tester")
-        self.git("config", "user.email", email)
+        self.git("config", "user.email", NOREPLY_EMAIL)
         self.git("add", "f.md")
-        self.git("commit", "-q", "-m", message)
+        env = {"GIT_AUTHOR_NAME": name, "GIT_AUTHOR_EMAIL": email}
+        if committer:
+            env.update(GIT_COMMITTER_NAME=committer[0], GIT_COMMITTER_EMAIL=committer[1])
+        self.git("commit", "-q", "-m", message, env=env)
 
-    def scan(self):
-        return run(SCAN, self.root, "--terms", self.terms, "--publish")
+    def scan(self, *args):
+        return run(SCAN, self.root, "--terms", self.terms, "--publish", *args)
 
     def test_noreply_identity_passes(self):
-        self.commit("kit-tester" + "@users.noreply.github.com", "Add notes")
+        self.commit(NOREPLY_EMAIL, "Add notes")
         code, out = self.scan()
         self.assertEqual(code, 0, out)
 
     def test_diff_markers_are_not_part_of_an_email(self):
-        self.commit("kit-tester" + "@users.noreply.github.com", "@unittest.skipUnless(True, 'x')\n")
+        self.commit(NOREPLY_EMAIL, "@unittest.skipUnless(True, 'x')\n")
         code, out = self.scan()
         self.assertEqual(code, 0, out)
+
+    def test_website_merge_commit_passes_with_the_handle_allowed(self):
+        # What a merge on github.com records: the profile name as author, GitHub as committer,
+        # and the handle as the owner of the merged branch.
+        self.commit(NOREPLY_EMAIL, "Merge pull request #1 from KitWright/feature\n\nAdd notes",
+                    name="Kít Wright", committer=("GitHub", WEB_COMMITTER), content="notes\n")
+        code, out = self.scan()
+        self.assertEqual(code, 1, out)
+        self.assertNotIn("committer email is not a noreply address", out)
+        code, out = self.scan("--allow-handle", "KitWright")
+        self.assertEqual(code, 0, out)
+
+    def test_handle_elsewhere_in_a_message_still_fails(self):
+        self.commit(NOREPLY_EMAIL, "Notes for Kit Wright", content="notes\n")
+        code, out = self.scan("--allow-handle", "KitWright")
+        self.assertEqual(code, 1)
+        self.assertIn("in a commit message", out)
+
+    def test_a_longer_name_than_the_handle_still_fails(self):
+        self.commit(NOREPLY_EMAIL, "Add notes", name="Kit Wright Junior")
+        code, out = self.scan("--allow-handle", "KitWright")
+        self.assertEqual(code, 1)
+        self.assertIn("commit author name", out)
 
     def test_real_email_and_terms_in_history_fail(self):
         self.commit(EMAIL, "Fix for Acme Corp")

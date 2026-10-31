@@ -13,10 +13,13 @@ path           folder to scan (default: the kit this script lives in)
 --git          also check git metadata when the folder is a repository: the effective commit identity, every
                commit's author, committer and message, every change in the whole history, and the remotes
 --publish      --strict plus --git: the full check to run before anything is pushed
---allow-email  accept this email (or a part of it) in git metadata; noreply addresses are always accepted
---allow-handle accept this exact GitHub handle in git metadata only (identity, author, committer, remote URLs),
-               even where it contains a listed term such as your own name. Files, history changes and commit
-               messages still get the full check, and a longer or spaced variant of the handle still fails.
+--allow-email  accept this email (or a part of it) in git metadata; GitHub noreply addresses are always
+               accepted, including noreply@github.com, the committer of merges made on the website
+--allow-handle accept this GitHub handle in git metadata (identity, author, committer, remote URLs), even where
+               it contains a listed term such as your own name. A name that is the handle with spaces, accents
+               or other capitals (a profile name such as "Jane Doe" for JaneDoe) counts as the handle. In commit
+               messages the handle is accepted only as an owner path ("JaneDoe/repo"), as GitHub writes it in
+               merge messages. Files and history changes get the full check, and a longer variant still fails.
 --allow-auto   don't treat this automatic value (your user, folder, host or domain name) as a term, for a
                machine whose name is an ordinary word. Generic parts such as "laptop" or "desktop" in a
                default Windows host name are skipped without it.
@@ -52,6 +55,8 @@ SAFE_EMAIL_DOMAINS = {"example.com", "example.org", "example.net"}
 SAFE_PREFIXES = {"SHA", "UTF", "ISO", "RFC", "CVE", "PEP", "MD", "TLS", "AES", "RSA"}
 SAFE_IPS = {"127.0.0.1", "0.0.0.0"}
 NOREPLY = "@users.noreply.github.com"
+# Addresses that identify nobody: GitHub commits merges made on its website as noreply@github.com.
+SAFE_EMAILS = {"noreply@github.com"}
 # Parts of default machine names that identify nobody (LAPTOP-AB12CD, DESKTOP-..., WORKGROUP).
 GENERIC_NAME_PARTS = {"laptop", "desktop", "localhost", "workgroup", "macbook", "admin", "users", "local"}
 GIT = os.environ.get("LEAK_SCAN_GIT", "git")  # override only for testing
@@ -148,7 +153,7 @@ def scan_line(line, listed, auto):
         for match in pattern.finditer(line):
             yield severity, rule, shown(match.group(0), mask)
     for match in EMAIL.finditer(line):
-        if match.group(1).lower() not in SAFE_EMAIL_DOMAINS:
+        if match.group(1).lower() not in SAFE_EMAIL_DOMAINS and match.group(0).lower() not in SAFE_EMAILS:
             yield "FAIL", "email", match.group(0)
     for match in TICKET.finditer(line):
         if match.group(1) not in SAFE_PREFIXES:
@@ -195,12 +200,27 @@ def run_git(root, *args):
 
 def email_ok(email, allow):
     email = email.strip().lower()
-    return email.endswith(NOREPLY) or any(a.lower() in email for a in allow)
+    return email.endswith(NOREPLY) or email in SAFE_EMAILS or any(a.lower() in email for a in allow)
+
+
+def compact(text):
+    return re.sub(r"[^a-z0-9]", "", fold(text))
 
 
 def without_handles(text, handles):
+    """Git metadata with the allowed handles taken out. A whole value that is a handle written with spaces,
+    accents or other capitals (a profile name) is taken out too."""
+    if text.strip() and any(compact(text) == compact(handle) for handle in handles):
+        return " "
     for handle in handles:
         text = re.sub(rf"(?<![A-Za-z0-9-]){re.escape(handle)}(?![A-Za-z0-9-])", " ", text, flags=re.IGNORECASE)
+    return text
+
+
+def without_owner_paths(text, handles):
+    """A commit message with each allowed handle taken out where it is an owner path ("Handle/repo")."""
+    for handle in handles:
+        text = re.sub(rf"(?<![A-Za-z0-9-]){re.escape(handle)}(?=/)", " ", text, flags=re.IGNORECASE)
     return text
 
 
@@ -240,8 +260,7 @@ def check_git(root, listed, auto, allow, handles, add):
                     add("FAIL", f"commit {who} email is not a noreply address", where, 0, email)
             for label, text in (("author name", author), ("author email", a_email), ("committer name", committer),
                                 ("committer email", c_email), ("message", subject + "\n" + body)):
-                if label != "message":
-                    text = without_handles(text, handles)
+                text = without_owner_paths(text, handles) if label == "message" else without_handles(text, handles)
                 for hit in term_hits(text, listed + auto):
                     add("FAIL", f"listed or automatic term in a commit {label}", where, 0, hit)
             for line in (subject + "\n" + body).splitlines():
@@ -279,7 +298,8 @@ def main():
     parser.add_argument("--git", action="store_true", help="also check git metadata and history")
     parser.add_argument("--publish", action="store_true", help="--strict plus --git: run before anything is pushed")
     parser.add_argument("--allow-email", action="append", default=[], help="accept this email in git metadata")
-    parser.add_argument("--allow-handle", action="append", default=[], help="accept this exact GitHub handle in git metadata")
+    parser.add_argument("--allow-handle", action="append", default=[],
+                        help="accept this GitHub handle (and a profile name that spells it) in git metadata")
     parser.add_argument("--allow-auto", action="append", default=[],
                         help="don't treat this automatic value (user, folder, host or domain name) as a term")
     args = parser.parse_args()

@@ -153,9 +153,9 @@ python scripts/leak_scan.py --strict              # the same, but review items f
 python scripts/leak_scan.py --publish             # the full check, including git: run before every push
 ```
 
-`--publish` is the strictest mode. It fails on review items too, and it inspects git: the effective commit identity, every commit's author, committer and message, every change in the whole history, and the remote URLs. A commit email that isn't a GitHub noreply address fails. Run it after the first commit and before every push; before a repository exists, use `--strict`.
+`--publish` is the strictest mode. It fails on review items too, and it inspects git: the effective commit identity, every commit's author, committer and message, every change in the whole history, and the remote URLs. A commit email that isn't a GitHub noreply address fails; `noreply@github.com`, which GitHub records as the committer of merges made on its website, is accepted. Run it after the first commit and before every push; before a repository exists, use `--strict`.
 
-If your own GitHub handle contains one of your terms (your name, say), `--publish` fails on it in the identity, the author and committer, and the remote URL. Pass `--allow-handle YourHandle` to accept that exact handle there. It applies to git metadata only: files, history changes and commit messages are still checked in full, and a longer or spaced variant of the handle still fails.
+If your own GitHub handle contains one of your terms (your name, say), `--publish` fails on it in the identity, the author and committer, the remote URL, and the merge messages GitHub writes ("Merge pull request #1 from YourHandle/branch"). Pass `--allow-handle YourHandle` to accept it there. A name that is the handle written with spaces, accents or other capitals, as GitHub writes your profile name on website merges (`Jane Doe` for `JaneDoe`), counts as the handle. In commit messages the handle is accepted only as an owner path (`YourHandle/...`); anywhere else in a message, and in files and history changes, it is checked in full, and a longer name (`Jane Doe Smith`) still fails.
 
 It checks file contents, file and folder names, and binary files and archives (docx, xlsx and zip files are opened and searched):
 
