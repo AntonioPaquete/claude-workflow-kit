@@ -29,7 +29,7 @@ Read what the project says about itself: the README, build and package manifests
 
 Ask in as few rounds as possible, a few questions at a time, with your proposed default first. Settle:
 
-1. **Identity**: project name, a short purpose and stack paragraph, and the source of truth when a document and the running system disagree.
+1. **Identity**: project name, a short purpose and stack paragraph, and the source of truth when a document and the running system disagree. Also the layout: is this folder the git repository itself, or a workspace folder above it? A workspace above the repository keeps notes and tooling from being committed by accident; inside the repository they are committed unless ignored, so ask whether the notes folder should go in `.gitignore`.
 2. **Environments**: the list, which one is safe for writes, which is protected. One environment means the Environments section is deleted.
 3. **Deploys**: what deploys to each environment, and who or what starts it.
 4. **Protected systems and records**, for the Non-negotiables.
@@ -58,6 +58,7 @@ One file at a time, in this order:
    - Add the Step 2 stack commands to `deny` (never run) or `ask` (run only with approval).
    - Settings files are the user's safety controls. If the harness refuses an edit, hand over the exact JSON text instead.
 4. Guides: if the user wants skeletons, copy only the ones they choose from `.claude/guide-skeletons/` to the path they name; if they decline, create nothing. Either way, offer to delete `.claude/guide-skeletons/` afterwards, and delete it only on the user's go-ahead. If that folder isn't there, skip this.
+5. `.gitignore`: only if the user chose to keep the notes folder out of a repository this folder is, add its name (`notes_dir`) as one line. Add no other ignore entries.
 
 After each JSON edit, confirm the file still parses.
 

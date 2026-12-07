@@ -43,6 +43,7 @@ ALLOWED = [
     "", "git", "git status", "git status --short", "git log --oneline -5", "git log --grep 'git push'",
     "git show HEAD", "git diff main...HEAD", "git blame x.py", "git rev-parse --abbrev-ref HEAD",
     "git ls-files", "git --version", "git help push", "git fetch", "git fetch origin", "git -C . fetch",
+    "git merge-tree --write-tree main feature", "git merge-tree $(git merge-base main feature) main feature",
     "git branch", "git branch --list", "git branch -a", "git branch -vv", "git branch --show-current",
     "git branch --list 'feat*'", "git branch -r --contains abc", "git branch --merged main",
     "git tag", "git tag -l 'v*'", "git tag -n", "git tag --sort=-creatordate", "git tag -v v1",

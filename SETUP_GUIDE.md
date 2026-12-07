@@ -16,7 +16,8 @@ How to install the kit into a project, finish the setup, check that it works, an
 | `.claude/skills/session-review/` | `/session-review`: decides what from a session becomes memory or a guide change. | Rarely |
 | `.claude/skills/tooling-audit/` | `/tooling-audit`: a report on stale, redundant, or bloated CLAUDE.md, guides, memory, and skills. Includes `scripts/lint_memory.py`. | Rarely |
 | `.claude/skills/project-bootstrap/` | `/project-bootstrap`: the interview that fills in the blanks. Used once. | No |
-| `.claude/skills/_template/SKILL.template.md` | Starting point for your own skills. Not a skill itself. | Copy it |
+| `.claude/skills/_template/` | `SKILL.template.md` and `RULE.template.md`: starting points for your own skills and path-scoped rules. Neither is a skill or a rule while it sits here. | Copy one |
+| `.claude/rules/` | Optional, created by you and not installed: short rules that load only when Claude touches matching files (section 9). | Yes |
 | `Session Notes/README.md` | The notes conventions. Also keeps the folder present so the hook doesn't report it missing. | No |
 | `.claude/guide-skeletons/` | Heading-only guide skeletons that bootstrap can copy into place. Temporary. | Delete after use |
 | `.claude/memory-seed/` | Starter memories in three packs (`core`, `team`, `data`) that bootstrap offers to write into Claude's memory. Temporary. Installed only if the kit has a `memory-seed/` folder. | Delete after use |
@@ -47,6 +48,13 @@ python install.py /path/to/project --apply    # create the missing files
 The installer never overwrites or deletes anything, and refuses a target inside the kit. Options: `--crlf`, `--no-seed`, `--no-guides`. Exit code 0 is clean, 1 means conflicts were reported, 2 means an error.
 
 **Installing into an existing project.** An existing `CLAUDE.md` or `.claude/settings.json` shows as `CONFLICT`; the rest is still created. For each conflict the installer prints a `diff -u` command. Merge by hand. For `settings.json`, copy the SessionStart and PreToolUse hooks and the `permissions.deny` entries into your file. For `workflow.config.json`, add the keys yours lacks, such as `git_policy`.
+
+**Where to install.** The target folder receives `CLAUDE.md`, `.claude/` and `Session Notes/`. Decide whether that folder is the git repository itself or a workspace folder that contains it.
+
+- *The repository itself.* Rules, hooks and skills can be committed and shared with the team. Session notes, and anything else that carries client or employer detail, will be committed too unless you add `Session Notes/` to `.gitignore`.
+- *A workspace folder above the repository.* Notes, rules and personal tooling can't be committed by accident, and the repository stays free of tooling. The costs: Claude's git commands usually run with `-C <repo>` (the deny rules and the guard cover that form), and the `paths:` globs in rules start with the repository folder's name (section 9). Prefer this layout for client or employer repositories.
+
+Bootstrap asks which layout you chose.
 
 ## 4. Bootstrap
 
@@ -118,9 +126,10 @@ Two layers keep git (and `gh`) from changing state. Neither is a security bounda
 ## 9. Customizing
 
 - **Add a guide.** Put its path (relative to the project root) in `guides` in `.claude/workflow.config.json`.
-- **Tune the hook.** `notes_recent` (how many notes to list), `heading_depth`, and `max_headings_per_guide`. When a guide has more headings than the cap, the hook drops to a shallower level instead of cutting off the end.
+- **Tune the hook.** `notes_recent` (how many notes to list), `heading_depth`, and `max_headings_per_guide`. When a guide has more headings than the cap, the hook drops to a shallower level instead of cutting off the end. `max_output_chars` (default 9000) keeps the whole block under Claude Code's 10,000-character cap on hook output: past that cap Claude sees only a 2,000-character preview. When the block wouldn't fit, the hook shows shallower headings, then fewer notes, and says so under "Setup problems".
 - **Move the notes folder.** Change `notes_dir` and create the folder.
 - **Add a skill.** Copy `.claude/skills/_template/` to `.claude/skills/<name>/`, rename `SKILL.template.md` to `SKILL.md`, fill it in, and delete the guidance comment at the top so the frontmatter is the first line.
+- **Add a path-scoped rule.** Copy `.claude/skills/_template/RULE.template.md` to `.claude/rules/<topic>.md`, set `paths:` to the globs it covers, and delete the guidance comment so the frontmatter is the first line. The rule loads when Claude reads, writes or edits a matching file (or reads one with a single-file `cat` or `head`), which keeps a rarely needed reminder out of every session. Keep each rule to a pointer at the guide section. Globs are relative to the folder that holds `.claude/`: in a workspace above a nested repository, start them with the repository folder's name. A file in `.claude/rules/` without a working `paths:` block loads at the start of every session, so keep no README or half-filled copy there. To check a rule, start a new session, have Claude read a matching file, and ask whether the rule arrived.
 - **Change a dial later.** Edit `CLAUDE.md`, `settings.json` and, for the git policy, `git_policy` together so they stay in step.
 - **Teach the guard a read-only command.** If it blocks something that only reads, add the subcommand to `READ_ONLY` in `git_guard.py` (or a rule to `mixed()` when only some forms read), and a case to the kit's `tests/test_git_guard.py`.
 
@@ -137,6 +146,8 @@ Two layers keep git (and `gh`) from changing state. Neither is a security bounda
 | Every shell command is blocked with "blocking because Git Bash wasn't found" | Windows without Git Bash: the hooks can't run | Install Git for Windows, or switch the hooks to exec form (section 2) |
 | Claude refuses to edit `settings.json` | The self-modification guard | Paste the JSON Claude gives you, or ask for that exact change explicitly |
 | `lint_memory.py` can't find the memory folder | The derived folder name differs | Pass `--memory-dir` with the path named in Claude's system prompt |
+| "Setup problems" says the session-start output was trimmed | The guides' headings plus the notes list don't fit in `max_output_chars` | List fewer guides, shorten headings, or lower `heading_depth` or `notes_recent`. Claude Code cuts hook output at 10,000 characters, so raising the cap past that doesn't help |
+| A rule never loads, or loads every session | The `paths:` globs don't match (they're relative to the folder holding `.claude/`), the frontmatter doesn't parse, or the rule was added in the current session | Fix the globs or the YAML, start a new session, and read a matching file. A rule without a working `paths:` block loads every session |
 | The installer reports `CONFLICT` | The file exists and differs | Run the printed `diff -u` and merge by hand |
 
 ## 11. Keeping the kit and projects in step

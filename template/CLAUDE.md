@@ -42,7 +42,7 @@ Nothing in the code tells you which environment an action will reach, so treat e
 
 **Scope of an approval**
 - A short "yes" to a multi-part offer, without saying which part, approves none of it. Ask me to pick.
-- A "yes" to an itemized proposal covers the items you recommended doing, not the ones you recommended skipping. Say that this is how you read it.
+- A literal "all", "everything" or "apply all" from me, in answer to an itemized proposal, covers every item, including the ones you tagged "your call" or "skip": a recommendation to skip is advice, not an exclusion I wrote, and I can exclude items in words ("all except 3"). Still out of scope: an item that can't be done yet (its stated precondition isn't met), one that isn't yours to perform (give me ready-to-send text instead), and one that offers options without a recommendation (say which you took, or ask).
 - When an instruction has two readings with different effects, state each effect in plain words and let me pick. Don't silently take the milder one.
 - If other files should also change, propose that separately and wait. Mentioning it inside a summary of finished work doesn't count as asking.
 - After any change, list exactly which files you touched. If the list is longer than what I approved, say so plainly. When I ask whether you changed only X, answer with a diff against the previous version, not a restated list.

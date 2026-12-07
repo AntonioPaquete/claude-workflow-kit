@@ -2,6 +2,20 @@
 
 The version a project was installed from is in its `.claude/workflow-kit-version`. To bring a project up to date, run the installer as a dry run against it, merge what this file lists, then put the new version in that file.
 
+## 1.2.0
+
+Ported back from a project that has used the kit's ancestor for several more weeks. What a project merges, in order of importance:
+
+- **CLAUDE.md: approval rule reversed.** The bullet "a 'yes' to an itemized proposal covers the items you recommended doing" is replaced. A literal "all", "everything" or "apply all" now covers every item, including ones tagged "your call" or "skip", because a recommendation to skip is advice and not an exclusion the user wrote; the user excludes items in words. Items that can't be done yet, aren't Claude's to perform, or offer options without a recommendation stay out of scope. Merge: one bullet under "Scope of an approval".
+- **Git guard.** `merge-tree` is now read-only (it only previews a merge), so `git merge-tree --write-tree a b` and the legacy three-argument form pass instead of being denied. Merge: one word in `READ_ONLY` in `git_guard.py`, plus the comment above it; a test in `tests/test_git_guard.py`.
+- **Memory lint.** `lint_memory.py` understands an archive index: a memory file whose name contains `index` and `archive` and lists the entries moved out of `MEMORY.md`; those entries count as indexed (before, a project using one got a false "not in MEMORY.md" for every archived entry). It now also flags control bytes in memory files and notes, and a `MEMORY.md` longer than Claude Code loads at session start (the first 200 lines or 25 KB). The manifest covers `.claude/rules/` and `.sh`, `.ps1`, `.sql` and `.toml` files, and always prints LF, so a stored manifest compares equal on Windows. Merge: replace the script.
+- **Session start hook.** New config key `max_output_chars` (default 9000). Claude Code caps hook output at 10,000 characters and shows Claude only a 2,000-character preview of anything longer, so the hook now trims itself, first to shallower headings, then to fewer notes, and says so under "Setup problems". Merge: replace `session_start.py` and add the key to `workflow.config.json`.
+- **Path-scoped rules.** New `.claude/skills/_template/RULE.template.md`; SETUP_GUIDE section 9 and the troubleshooting table explain `.claude/rules/` and its traps (a rule without a working `paths:` block loads every session; globs are relative to the folder holding `.claude/`); `tooling-audit` covers rules.
+- **Where to install.** SETUP_GUIDE section 3 describes the two layouts (the repository itself, or a workspace folder above it, which keeps notes and tooling from being committed by accident). `project-bootstrap` asks which one and can add the notes folder to `.gitignore`.
+- **`tooling-audit` skill.** Keeping `MEMORY.md` within what loads (the archive index), measuring the hook's output length, and counting always-loaded rules as CLAUDE.md text.
+- **Memory seeds** (new installs only): `core/` gains `feedback-sweep-new-checks-over-real-data` and `feedback-dont-infer-dependencies-from-step-order`; `team/` gains `feedback-git-history-claims`. Packs are now 12, 6 and 6.
+- **Tests** for each change above.
+
 ## 1.1.1
 
 Kit tooling only: nothing under `template/` changed except the version file, so projects have nothing to merge beyond recording the new version.
