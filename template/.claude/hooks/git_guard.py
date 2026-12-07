@@ -32,11 +32,12 @@ POLICIES = ("never", "ask", "allowed")
 SHELL_TOOLS = {"Bash", "PowerShell", "Monitor"}
 
 # Subcommands that never change repository state, refs, config, the index or the working tree.
+# `merge-tree` is a conflict preview: the legacy form writes nothing, and `--write-tree` only adds unreachable objects.
 READ_ONLY = {
     "annotate", "blame", "cat-file", "check-attr", "check-ignore", "check-mailmap", "check-ref-format",
     "cherry", "column", "count-objects", "describe", "diff", "diff-files", "diff-index", "diff-tree",
     "for-each-ref", "get-tar-commit-id", "grep", "help", "log", "ls-files", "ls-remote", "ls-tree",
-    "merge-base", "name-rev", "range-diff", "rev-list", "rev-parse", "shortlog", "show", "show-branch",
+    "merge-base", "merge-tree", "name-rev", "range-diff", "rev-list", "rev-parse", "shortlog", "show", "show-branch",
     "show-ref", "status", "var", "verify-commit", "verify-tag", "version", "whatchanged",
 }
 # Well-known subcommands that change state (used only to word the reason; unknown ones are blocked too).

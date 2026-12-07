@@ -50,6 +50,37 @@ class Orientation(unittest.TestCase):
         self.assertIn("## Section 4", text)
         self.assertNotIn("### Sub", text)
 
+    def big_guide_and_notes(self):
+        lines = ["# Top"] + [f"## Section {i}\n### Sub {i}" for i in range(60)]
+        (self.project / "GUIDE.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+        for i in range(1, 9):
+            (self.project / "Session Notes" / f"{day(10, i)}-note-{i}-done.md").write_text("x", encoding="utf-8")
+
+    def test_output_over_the_cap_gets_shallower_headings_and_keeps_the_notes(self):
+        self.big_guide_and_notes()
+        full = hook.build(self.project, self.config(max_headings_per_guide=200, max_output_chars=100000))
+        self.assertNotIn("max_output_chars", full)
+        cap = len(full) - 300
+        text = hook.build(self.project, self.config(max_headings_per_guide=200, max_output_chars=cap))
+        self.assertLessEqual(len(text), cap)
+        self.assertIn("over max_output_chars", text)
+        self.assertIn("trimmed to level 2", text)
+        self.assertIn("Session Notes/ newest", text)
+        self.assertNotIn("### Sub", text)
+
+    def test_a_cap_too_small_for_anything_cuts_hard_and_says_so(self):
+        self.big_guide_and_notes()
+        text = hook.build(self.project, self.config(max_output_chars=200))
+        self.assertLessEqual(len(text), 200)
+        self.assertTrue(text.endswith("(cut at max_output_chars)"))
+
+    def test_default_cap_is_under_the_harness_limit_and_bad_values_are_reported(self):
+        self.assertLess(hook.DEFAULTS["max_output_chars"], 10000)
+        (self.project / "GUIDE.md").write_text("# T\n", encoding="utf-8")
+        text = hook.build(self.project, self.config(max_output_chars="lots"))
+        self.assertIn("max_output_chars must be a whole number", text)
+        self.assertIn("1:# T", text)
+
     def test_problems_are_reported_not_raised(self):
         path = self.project / ".claude" / "workflow.config.json"
         path.write_text("{broken", encoding="utf-8")

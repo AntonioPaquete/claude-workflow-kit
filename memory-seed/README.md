@@ -4,8 +4,8 @@ Starter memories that `/project-bootstrap` offers to write into Claude's memory.
 
 | Pack | For | Seeds |
 |---|---|---|
-| `core/` | every project | 10 |
-| `team/` | shared repositories, client or employer work, material other people read | 5 |
+| `core/` | every project | 12 |
+| `team/` | shared repositories, client or employer work, material other people read | 6 |
 | `data/` | data pipelines, analysis, notebooks, spec-driven data work | 6 |
 
 Bootstrap offers `core/` by default and the other packs when the project fits. The installer copies all three into `.claude/memory-seed/`, a temporary folder that bootstrap offers to delete afterwards; `--no-seed` skips them.

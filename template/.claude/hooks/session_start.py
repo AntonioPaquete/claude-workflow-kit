@@ -6,6 +6,11 @@ policy, lists the headings of each configured guide and the newest session notes
 one JSON object in the SessionStart hook format. It never fails the session: problems are reported inside the
 injected text instead.
 
+Claude Code caps a hook's text at 10,000 characters and, past that, shows Claude only a
+2,000-character preview. So the block stays within `max_output_chars` (default 9,000): when it
+would not fit, headings drop to a shallower level, then fewer notes are listed, and the text says
+so under "Setup problems".
+
 Manual check:  python .claude/hooks/session_start.py --text [--project DIR] [--config FILE]
 """
 import argparse
@@ -22,12 +27,14 @@ DEFAULTS = {
     "notes_recent": 12,
     "max_headings_per_guide": 60,
     "heading_depth": 3,
+    "max_output_chars": 9000,
 }
 
 FENCE = re.compile(r"^\s*(```|~~~)")
 HEADING = re.compile(r"^(#{1,6}) \S")
 DATED = re.compile(r"^\d{4}-\d{2}-\d{2}")
 GIT_POLICIES = ("never", "ask", "allowed")
+MIN_NOTES = 3
 
 
 def load_config(path, problems):
@@ -80,9 +87,9 @@ def recent_notes(notes_dir, count):
     return names, folders
 
 
-def build(project, config_path):
-    problems = []
-    config = load_config(config_path, problems)
+def render(project, config, depth, notes_count, base_problems, notice=None):
+    """One full orientation text at the given heading depth and note count."""
+    problems = list(base_problems)
     out = [str(config["reminder"])]
 
     guard = project / ".claude" / "hooks" / "git_guard.py"
@@ -108,23 +115,60 @@ def build(project, config_path):
         except OSError as exc:
             problems.append(f"guide unreadable: {guide}: {exc}")
             continue
-        depth, lines = render_headings(
-            found, int(config["heading_depth"]), int(config["max_headings_per_guide"])
-        )
-        out += ["", f"--- {guide} (headings to level {depth}) ---", *lines]
+        shown_depth, lines = render_headings(found, depth, int(config["max_headings_per_guide"]))
+        out += ["", f"--- {guide} (headings to level {shown_depth}) ---", *lines]
 
     notes_dir = project / str(config["notes_dir"])
     if notes_dir.is_dir():
-        names, folders = recent_notes(notes_dir, int(config["notes_recent"]))
+        names, folders = recent_notes(notes_dir, notes_count)
         out += ["", f"=== {config['notes_dir']}/ newest {len(names)} (subfolders: {', '.join(folders) or 'none'}) ==="]
         out += names or ["(no dated notes yet)"]
     else:
         problems.append(f"notes folder not found: {config['notes_dir']}")
 
+    if notice:
+        problems.append(notice)
     if problems:
         out += ["", "=== Setup problems (fix .claude/workflow.config.json) ==="]
         out += [f"- {problem}" for problem in problems]
     return "\n".join(out)
+
+
+def output_cap(config, problems):
+    try:
+        return int(config["max_output_chars"])
+    except (TypeError, ValueError):
+        problems.append(f"max_output_chars must be a whole number; using {DEFAULTS['max_output_chars']}")
+        return DEFAULTS["max_output_chars"]
+
+
+def build(project, config_path):
+    base = []
+    config = load_config(config_path, base)
+    depth, notes = int(config["heading_depth"]), int(config["notes_recent"])
+    cap = output_cap(config, base)
+    text = render(project, config, depth, notes, base)
+    if cap <= 0 or len(text) <= cap:
+        return text
+
+    # Over the cap: first show shallower headings, then fewer notes. The notes come last in the text,
+    # so cutting the end would hide exactly the part a session most needs.
+    steps = [(d, notes) for d in range(depth - 1, 0, -1)]
+    count = notes
+    while count > MIN_NOTES:
+        count = max(MIN_NOTES, count // 2)
+        steps.append((1, count))
+    for step_depth, step_notes in steps:
+        notice = (f"output was over max_output_chars ({cap}), so headings were trimmed to level {step_depth} "
+                  f"and {step_notes} notes are listed; list fewer guides or shorter headings to see more.")
+        trimmed = render(project, config, step_depth, step_notes, base, notice)
+        if len(trimmed) <= cap:
+            return trimmed
+
+    notice = f"output was over max_output_chars ({cap}) even at level 1 headings and {MIN_NOTES} notes, so it was cut; list fewer guides."
+    last = render(project, config, 1, MIN_NOTES, base, notice)
+    marker = "\n... (cut at max_output_chars)"
+    return last[: max(cap - len(marker), 0)] + marker
 
 
 def main():
