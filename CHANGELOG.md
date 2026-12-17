@@ -2,6 +2,15 @@
 
 The version a project was installed from is in its `.claude/workflow-kit-version`. To bring a project up to date, run the installer as a dry run against it, merge what this file lists, then put the new version in that file.
 
+## 1.3.0
+
+Three scripts ported back from a project that uses them daily, each rewritten to carry nothing of that project. All three are new files under `template/.claude/skills/`: a project that never runs them loses nothing. What a project merges, in order of importance:
+
+- **`session-note/scripts/transcript_calls.py`.** Lists the shell commands a Claude Code session really ran: every call that starts with a state-changing git verb, or with a command name you pass with `--watch` (the deploy, cloud or database CLI your CLAUDE.md protects), with its outcome (ran, denied or error). Built for the "who ran what" line of a session note: it reads the transcript as JSON, so reminder text and quoted handover blocks are not mistaken for calls, and it refuses to vouch for "none found" unless `--control` (a command you know ran) matches. Has a `--selftest`. `session-note/SKILL.md` step 3 now says when to use it.
+- **`tooling-audit/scripts/doctor_scan.py`.** Read-only data for an audit or a `/doctor` run: `cfg` (settings cascade and MCP files: parse check, key names and counts, never values), `skills` (would each SKILL.md's frontmatter load), `transcripts`, `resident`, `rules` and `cost` (what Claude Code actually keeps loaded, tool and denial counts, whether a path-scoped rule loaded when a matching file was touched, the per-run cost of a skill), and `sections` (bytes per heading). Defaults chosen for a shared kit: transcripts are read for this project only (`--all-projects` widens it) and denied command text is printed only with `--examples`. PyYAML is used when installed; otherwise a built-in parser checks the subset skill files use and errs toward flagging. The transcript modes read fields Claude Code does not document and can stop matching after an update, so a count of 0 is a reason to check the script, not proof. `tooling-audit/SKILL.md` steps 1 and 4 now call it.
+- **`tooling-audit/scripts/recut_check.py`.** After rewriting a memory file, shows what the new file lost: `[[links]]`, dated note filenames, hashes, URLs, comma numbers, versions and frontmatter keys (`--ids REGEX` adds a project-specific pattern such as a ticket id; exit 1 means something is missing). `tooling-audit/SKILL.md` step 4 now names it in the re-cut bullet.
+- **Tests** for all three (33 new; the suite is 89 tests): the transcript reader against synthetic sessions, the audit scanner's parser against hand-written cases and, when PyYAML is installed, 6,000 random values, and the re-cut checker's token classes and exit codes. Merge: the three scripts, the three skill edits and the three test files.
+
 ## 1.2.0
 
 Ported back from a project that has used the kit's ancestor for several more weeks. What a project merges, in order of importance:

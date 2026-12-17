@@ -12,9 +12,9 @@ How to install the kit into a project, finish the setup, check that it works, an
 | `.claude/hooks/session_start.py` | Puts the git guard's policy, guide headings and the newest session notes into each session's context. | Rarely |
 | `.claude/hooks/git_guard.py` | Checks every shell command before it runs and stops state-changing git and `gh` commands in any form, per `git_policy` (section 6). | Rarely |
 | `.claude/workflow-kit-version` | The kit version this project was installed from (section 11). | When you port a newer kit |
-| `.claude/skills/session-note/` | `/session-note`: writes the end-of-session log entry. | Rarely |
+| `.claude/skills/session-note/` | `/session-note`: writes the end-of-session log entry. Includes `scripts/transcript_calls.py`, which lists the commands a session really ran. | Rarely |
 | `.claude/skills/session-review/` | `/session-review`: decides what from a session becomes memory or a guide change. | Rarely |
-| `.claude/skills/tooling-audit/` | `/tooling-audit`: a report on stale, redundant, or bloated CLAUDE.md, guides, memory, and skills. Includes `scripts/lint_memory.py`. | Rarely |
+| `.claude/skills/tooling-audit/` | `/tooling-audit`: a report on stale, redundant, or bloated CLAUDE.md, guides, memory, and skills. Includes `scripts/lint_memory.py`, `scripts/doctor_scan.py` and `scripts/recut_check.py`. | Rarely |
 | `.claude/skills/project-bootstrap/` | `/project-bootstrap`: the interview that fills in the blanks. Used once. | No |
 | `.claude/skills/_template/` | `SKILL.template.md` and `RULE.template.md`: starting points for your own skills and path-scoped rules. Neither is a skill or a rule while it sits here. | Copy one |
 | `.claude/rules/` | Optional, created by you and not installed: short rules that load only when Claude touches matching files (section 9). | Yes |
@@ -146,6 +146,8 @@ Two layers keep git (and `gh`) from changing state. Neither is a security bounda
 | Every shell command is blocked with "blocking because Git Bash wasn't found" | Windows without Git Bash: the hooks can't run | Install Git for Windows, or switch the hooks to exec form (section 2) |
 | Claude refuses to edit `settings.json` | The self-modification guard | Paste the JSON Claude gives you, or ask for that exact change explicitly |
 | `lint_memory.py` can't find the memory folder | The derived folder name differs | Pass `--memory-dir` with the path named in Claude's system prompt |
+| `doctor_scan.py` says there is no transcript folder for the project | It derives the folder name from the folder holding `.claude/`; Claude was started from somewhere else, or the project moved | Pass `--project <the folder Claude is started from>`, or `--all-projects` to read every project's transcripts. Its message lists the folders it found |
+| `transcript_calls.py` exits 1, or lists nothing for a command you know ran | The `--control` text matched no command, so the list can't be trusted; or the call was made inside a script, through `curl` or an MCP tool, which it doesn't see | Check the control text against the transcript, name the tool with `--watch`, and read the lines it lists before writing "none" |
 | "Setup problems" says the session-start output was trimmed | The guides' headings plus the notes list don't fit in `max_output_chars` | List fewer guides, shorten headings, or lower `heading_depth` or `notes_recent`. Claude Code cuts hook output at 10,000 characters, so raising the cap past that doesn't help |
 | A rule never loads, or loads every session | The `paths:` globs don't match (they're relative to the folder holding `.claude/`), the frontmatter doesn't parse, or the rule was added in the current session | Fix the globs or the YAML, start a new session, and read a matching file. A rule without a working `paths:` block loads every session |
 | The installer reports `CONFLICT` | The file exists and differs | Run the printed `diff -u` and merge by hand |
@@ -189,7 +191,7 @@ The kit's scripts have a standard-library test suite. Run it from the kit's root
 python -m unittest discover -s tests
 ```
 
-It covers the installer, both hooks, the leak scanner (including git history, when `git` is installed) and the memory linter, and lints every memory seed. Test sources build secret-shaped strings at run time, so the leak scan of the kit stays clean. The installer never copies `tests/` into a project.
+It covers the installer, both hooks, the leak scanner (including git history, when `git` is installed), the memory linter, the transcript reader, the audit scanner (its frontmatter parser is cross-checked against PyYAML when that is installed, and the check is skipped when it isn't) and the re-cut checker, and lints every memory seed. Test sources build secret-shaped strings at run time, so the leak scan of the kit stays clean. The installer never copies `tests/` into a project.
 
 ## 14. Uninstall
 
