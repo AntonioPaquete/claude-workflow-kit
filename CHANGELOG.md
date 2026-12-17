@@ -2,6 +2,14 @@
 
 The version a project was installed from is in its `.claude/workflow-kit-version`. To bring a project up to date, run the installer as a dry run against it, merge what this file lists, then put the new version in that file.
 
+## 1.3.1
+
+Kit tooling and docs only: nothing under `template/` changed except the version file, so projects have nothing to merge beyond recording the new version.
+
+- **README: "Let Claude drive the install".** A paste-ready prompt for setting a project up with Claude Code, and the order that works: the kit in its own folder next to the project, the session started in the project (a session started in the kit folder doesn't load the project's `.claude/`), the kit added with `/add-dir`, then a dry run, then `/project-bootstrap` (with `/reload-skills`, or the skill's `SKILL.md`, as the fallback).
+- **Installer warning.** `install.py` now warns when the kit folder is inside the target, at any depth (the kit's `tests/` and `scripts/leak_scan.py` would sit in the project and could be committed with it). It is a warning, not a refusal: the plan is still printed and `--apply` still works. A target inside the kit is still refused, as before. SETUP_GUIDE section 3 says so, and the installer's "Next:" text now adds that `/reload-skills` lists `/project-bootstrap` if it isn't shown right after the install.
+- **Tests** for both depths, dry run and `--apply`, and for no warning when the kit is outside.
+
 ## 1.3.0
 
 Three scripts ported back from a project that uses them daily, each rewritten to carry nothing of that project. All three are new files under `template/.claude/skills/`: a project that never runs them loses nothing. What a project merges, in order of importance:

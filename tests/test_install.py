@@ -1,4 +1,5 @@
 import json
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
@@ -25,10 +26,13 @@ class Install(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("DRY RUN", out)
         self.assertFalse(self.target.exists())
+        self.assertNotIn("WARNING", out)  # the kit is outside the target: nothing to warn about
 
     def test_apply_then_rerun_is_all_same(self):
         code, out = self.install("--apply")
         self.assertEqual(code, 0, out)
+        self.assertIn("/project-bootstrap", out)
+        self.assertIn("/reload-skills", out)  # the hint for a skill that isn't listed right after the install
         for rel in ("CLAUDE.md", ".claude/settings.json", ".claude/hooks/git_guard.py",
                     ".claude/hooks/session_start.py", ".claude/workflow-kit-version",
                     ".claude/memory-seed/core/feedback-do-only-the-part-asked.md", "Session Notes/README.md"):
@@ -62,6 +66,22 @@ class Install(unittest.TestCase):
         code, out = run(INSTALL, KIT / "scratch-target")
         self.assertEqual(code, 2)
         self.assertIn("refusing", out)
+
+    def test_warns_when_the_kit_is_inside_the_target_but_still_installs(self):
+        for depth in ("kit", "tools/kit"):  # a direct child and a deeper one
+            with self.subTest(depth=depth):
+                target = Path(self.tmp.name) / ("proj-" + depth.replace("/", "-"))
+                inside = target / depth
+                shutil.copytree(KIT, inside, ignore=shutil.ignore_patterns(".git", "tests", "__pycache__"))
+                code, out = run(inside / "install.py", target)
+                self.assertEqual(code, 0, out)
+                self.assertIn("WARNING: the kit folder is inside the target", out)
+                self.assertIn("Summary:", out)  # a warning, not a refusal: the plan is still printed
+                self.assertFalse((target / "CLAUDE.md").exists())  # dry run
+                code, out = run(inside / "install.py", target, "--apply")
+                self.assertEqual(code, 0, out)
+                self.assertIn("WARNING", out)
+                self.assertTrue((target / "CLAUDE.md").is_file())
 
     def test_crlf_and_line_ending_insensitive_compare(self):
         self.install("--apply", "--crlf")

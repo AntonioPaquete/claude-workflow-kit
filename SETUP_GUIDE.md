@@ -45,7 +45,7 @@ python install.py /path/to/project --apply    # create the missing files
 | `CONFLICT` | Already there and different. Left untouched. |
 | `HOLD` | `.claude/workflow-kit-version` in a project that already has a `CLAUDE.md`: record the version by hand once you've merged the kit's changes (section 11). |
 
-The installer never overwrites or deletes anything, and refuses a target inside the kit. Options: `--crlf`, `--no-seed`, `--no-guides`. Exit code 0 is clean, 1 means conflicts were reported, 2 means an error.
+The installer never overwrites or deletes anything, and refuses a target inside the kit. In the other direction it only warns: if the kit folder is inside the target, the kit's own files (`tests/`, `scripts/leak_scan.py`) would sit in your project and could be committed with it, so keep the kit next to the project. Options: `--crlf`, `--no-seed`, `--no-guides`. Exit code 0 is clean, 1 means conflicts were reported, 2 means an error.
 
 **Installing into an existing project.** An existing `CLAUDE.md` or `.claude/settings.json` shows as `CONFLICT`; the rest is still created. For each conflict the installer prints a `diff -u` command. Merge by hand. For `settings.json`, copy the SessionStart and PreToolUse hooks and the `permissions.deny` entries into your file. For `workflow.config.json`, add the keys yours lacks, such as `git_policy`.
 
