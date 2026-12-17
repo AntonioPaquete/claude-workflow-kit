@@ -96,6 +96,7 @@ def main():
     if target == KIT or KIT in target.parents:
         print(f"refusing: the target is inside the kit ({KIT})")
         return 2
+    kit_inside = target in KIT.parents  # the opposite case: allowed, but the kit's own files would sit in the project
 
     skip = {name for name, flag in (("memory-seed", args.no_seed), ("guide-skeletons", args.no_guides)) if flag}
     entries, missing = plan(skip)
@@ -118,6 +119,10 @@ def main():
           + (f", {counts['HOLD']} held back" if counts["HOLD"] else ""))
     for folder in missing:
         print(f"Not in the kit, skipped: {folder}/")
+    if kit_inside:
+        print(f"\nWARNING: the kit folder is inside the target ({KIT}). Its files, tests/ and scripts/leak_scan.py among them,"
+              " would sit in your project and could be committed with it by accident. Keep the kit next to the project, not"
+              " inside it, and run the installer from there.")
 
     conflicts = [(source, rel) for status, source, rel in rows if status == "CONFLICT"]
     if conflicts:
@@ -156,7 +161,7 @@ def main():
     print(
         "\nNext:\n"
         "  1. Open the project in VS Code and start a Claude Code session there.\n"
-        "  2. Run /project-bootstrap and answer its questions.\n"
+        "  2. Run /project-bootstrap and answer its questions (if it isn't listed, run /reload-skills).\n"
         "  3. Restart the session when it finishes: the SessionStart hook runs at session start.\n"
         "The hooks need `python` (or `python3`) on PATH and, on Windows, Git Bash."
     )

@@ -11,6 +11,14 @@ A project-agnostic starting point for a strict, note-keeping way of working with
 
 Needs Python 3.9+ on PATH (`python` or `python3`) and, on Windows, Git Bash (Git for Windows). Add `--crlf` if the target repo uses CRLF line endings. After changing the kit itself, run `python -m unittest discover -s tests`.
 
+### Let Claude drive the install
+
+Keep the kit in its own folder next to the project, never inside it. Start Claude Code **in the project folder** (a session started in the kit folder would not load the project's `.claude/`), give it access to the kit with `/add-dir <kit folder>`, and send a prompt like this, with the paths filled in:
+
+> The workflow kit is at `<kit folder>`. Read its README.md and SETUP_GUIDE.md. Run its installer as a dry run against this folder (`python <kit folder>/install.py .`) and show me the output; wait for my OK before `--apply`. Then run `/project-bootstrap`. If it isn't listed, run `/reload-skills`, or follow `<kit folder>/template/.claude/skills/project-bootstrap/SKILL.md` directly. This project's docs are at `<paths>`; ask me about anything they don't say.
+
+Bootstrap reads those docs first and asks only what they leave open, shows one plan, and waits for your go-ahead before it writes. The git guard and the "ask before every file" rule are on from the moment of install, and your answers relax them. Restart the session when it finishes: that loads the filled-in `CLAUDE.md` and shows the session-start orientation.
+
 ## Layout
 
 ```
