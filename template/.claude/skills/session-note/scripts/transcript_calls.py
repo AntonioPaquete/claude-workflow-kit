@@ -1,7 +1,7 @@
 """List the shell commands a Claude Code session really ran, for a session note's "who did what" line.
 
-It lists every Bash/PowerShell tool call that has a command segment STARTING with a state-changing git verb, or with
-the name of a command you asked it to watch (--watch), plus each call's outcome (ran, denied or error). Read-only,
+It lists every Bash/PowerShell/Monitor tool call that runs a state-changing git verb, or a command you asked it to watch
+(--watch), plus each call's outcome (ran, denied or error), in the session and in the subagents it started. Read-only,
 standard library only, writes nothing.
 
 Usage (from the project root; `python3` where `python` is not on the PATH):
@@ -10,7 +10,8 @@ Usage (from the project root; `python3` where `python` is not on the PATH):
   python -B -I .claude/skills/session-note/scripts/transcript_calls.py --selftest
 
 Claude Code keeps each session as <session-id>.jsonl under ~/.claude/projects/<project-folder>/ (the newest file there is
-usually the live session; after a compaction the summary may also name the path).
+usually the live session; after a compaction the summary may also name the path). Subagents have files of their own, under
+<session-id>/subagents/ next to it: they are read too, and their lines carry the file's name.
 
 --watch NAME[,NAME ...]   command names to list besides git (repeatable), for example the deploy or cloud CLI of the project.
                           Matched on the first word of a segment, case-insensitively, with a trailing .exe ignored.
@@ -21,13 +22,14 @@ Why a parser and not a grep: a raw grep of the .jsonl for a command name matches
 reminders and scripts (many lines, one real call), and a pattern such as `"command":"[^"]*name` misses every command that
 begins with a quoted path. A zero from a check that was never run on a command you know you ran proves nothing.
 
-What it does: reads each line as JSON and takes every Bash/PowerShell tool_use once by its id (a transcript stores growing
+What it does: reads each line as JSON and takes every Bash/PowerShell/Monitor tool_use once by its id (a transcript stores growing
 copies of one assistant message). Per command it drops heredoc bodies (usually a script's text; a body fed to bash or sh
-is read; a heredoc whose terminator never appears is not one), reads `bash -c '...'` payloads, then splits on &&, ||, ;, |,
+is read; a heredoc whose terminator never appears is not one), reads `bash -c '...'` payloads, then splits on &&, ||, ;, |, &,
 $( , backticks and newlines, drops leading VAR=value assignments and words such as `time`, `do`, `then`, `if`, and keeps a
 segment whose first word is a watched name or whose git verb changes state (push, pull, merge, commit, rebase, branch,
 checkout, add, ...; `branch` and `tag` are kept even for `--list`, because a deny rule may refuse them and the outcome shows
-whether the call ran). A call through a variable is found when the same command assigns that variable a value containing a
+whether the call ran). After a word that runs another command (`timeout 30`, `sudo -u x`, `xargs -n1`, `npx`, `uv run`, ...)
+every later word is tried as the command. A call through a variable is found when the same command assigns that variable a value containing a
 watched name as a whole word (CLI="/usr/local/bin/terraform"; "$CLI" plan): shell scripts often call a tool that way.
 
 Quoted text is a trap both ways. Text the shell cannot run (a # comment, a single-quoted string, a double-quoted string
@@ -35,38 +37,52 @@ with a space and no $( or backtick) is masked first, so a handover block printed
 But a masking mistake must never hide a real call, so the unmasked text is classified too, and anything found ONLY there
 is listed separately as "looks like quoted text": read those lines before writing "none".
 
+Every command is also read by the project's git guard (.claude/hooks/git_guard.py), which knows more git forms (`eval`,
+`python -c`, `pwsh -Command`, `git clone`, `git config x y`) and the `gh` commands that change something. What only the
+guard finds is listed apart, so this list is never shorter than what the guard would stop. It errs toward listing: a
+heredoc that writes "git push" into a file shows up there. Without the guard file the script says so and goes on.
+
 Not seen: a call made inside the body of a script file the command runs, a variable set outside the command, a shell
-function or alias wrapping the CLI, `curl` to an API, MCP tools, an `eval`. Read each listed line: a segment can be a
-false hit (a bare `$A`, a sentence that begins with the watched name), and a state-changing git verb that "ran" may have
-run against a stub or a scratch repo (dry runs do). The outcome "ran" only means the tool result was not flagged as an
-error. A refusal by the permission layer shows as DENIED; any other refusal (a hook's, for example) shows as ERROR with
-the first 100 characters of its message.
+function or alias wrapping the CLI, `curl` to an API, MCP tools, and a watched command inside `eval` or inline code. Read
+each listed line: a segment can be a false hit (a bare `$A`, a sentence that begins with the watched name), and a
+state-changing git verb that "ran" may have run against a stub or a scratch repo (dry runs do). The outcome "ran" only
+means the tool result was not flagged as an error. A refusal by the permission layer or by the git guard shows as DENIED;
+any other refusal (another hook's, for example) shows as ERROR with the first 100 characters of its message.
 
 Exit codes: 0 listed; 1 --control found no command (do not trust the list) or --selftest failed; 2 usage or unreadable file.
 """
 import argparse
+import importlib.util
 import json
 import re
 import sys
+from pathlib import Path
 
-SHELL_TOOLS = {"Bash", "PowerShell"}
+SHELL_TOOLS = {"Bash", "PowerShell", "Monitor"}
 STATE_GIT = {"push", "pull", "merge", "commit", "rebase", "branch", "checkout", "switch", "reset", "cherry-pick",
              "revert", "tag", "stash", "clean", "restore", "add", "rm", "mv", "am", "apply", "worktree", "update-ref"}
 SHELLS = {"bash", "sh", "zsh", "dash", "source", "."}
 WRAPPERS = {"time", "command", "env", "nohup", "exec", "sudo", "builtin",
             "do", "then", "else", "elif", "if", "while", "until", "!"}  # shell keywords that can precede a command
-SEP = re.compile(r"&&|\|\||;|\||\$\(|`|\n")
+# These take options or words of their own before the command they run, so any later word may be the command.
+RUNNERS = {"sudo", "doas", "env", "exec", "time", "timeout", "nice", "ionice", "stdbuf", "xargs", "watch", "setsid", "flock",
+           "unbuffer", "caffeinate", "start", "start-process", "npx", "direnv", "devbox", "mise", "uv", "poetry", "pipenv", "conda"}
+FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
+SEP = re.compile(r"&&|\|\||;|\||\$\(|`|\n|(?<![<>])&(?!>)")  # a lone & separates commands; 2>&1 and &> are redirections
 ASSIGN = re.compile(r"""^[A-Za-z_][A-Za-z0-9_]*=(?:"[^"\n]*"|'[^'\n]*'|\S*)\s*""")
 VAR_ASSIGN = re.compile(r"""(?:^|[\s;&|(])([A-Za-z_][A-Za-z0-9_]*)=("[^"\n]*"|'[^'\n]*'|\S*)""")
 VAR_REF = re.compile(r"""^"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?$""")
 HEREDOC = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
-BASH_C = re.compile(r"""\b(?:bash|sh|zsh|dash)\s+-c\s+(?:'([^']*)'|"([^"]*)")""")
+BASH_C = re.compile(r"""\b(?:bash|sh|zsh|dash)(?:\.exe)?(?:\s+-[^\s;&|'"]+(?:\s+[A-Za-z][\w.]*)?)*?"""  # other options: -l, -euo pipefail
+                    r"""\s+-[A-Za-z]*c\s+(?:'([^']*)'|"((?:\\.|[^"\\])*)")""")
+QUOTED_PROGRAM = re.compile(r"""("[^"\n]*"|'[^'\n]*')(?=\s|$)""")
 GIT_OPTS_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace"}
 
 
 def core_tokens(text):
-    """The words of a segment after leading VAR=value assignments and wrapper/keyword words, in any order."""
-    text = text.strip()
+    """(words, runner): the words of a segment after leading VAR=value assignments and wrapper/keyword words, in any order,
+    and whether a word that runs another command was among those dropped."""
+    text, runner = text.strip(), False
     while True:
         m = ASSIGN.match(text)
         if m:
@@ -74,14 +90,24 @@ def core_tokens(text):
             continue
         head = text.split(None, 1)
         if head and head[0] in WRAPPERS:
+            runner = runner or head[0] in RUNNERS
             text = head[1] if len(head) > 1 else ""
             continue
-        return text.split()
+        return text.split(), runner
+
+
+def program(token):
+    """The lower-case program name in a word: quotes, a closing bracket, an attached redirection and the folder are dropped."""
+    return word(token).replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def word(token):
+    return re.split(r"[<>]", token.strip("'\""), maxsplit=1)[0].rstrip("'\")&;")
 
 
 def first_word(text):
-    toks = core_tokens(text)
-    return toks[0].replace("\\", "/").rsplit("/", 1)[-1].lower() if toks else ""
+    toks, _ = core_tokens(text)
+    return program(toks[0]) if toks else ""
 
 
 def strip_heredocs(cmd):
@@ -273,24 +299,73 @@ def cli_vars(cmd, watch):
 
 
 def classify(seg, variables=None, watch=()):
-    variables = variables or {}
-    toks = core_tokens(seg)
+    """The kind of call a segment makes ("git-state:push", a watched name), or None."""
+    toks, runner = core_tokens(seg)
     if not toks:
         return None
-    first = toks[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    starts = [0]
+    if runner or program(toks[0]) in RUNNERS:
+        starts = range(len(toks))
+    elif program(toks[0]) == "find":
+        starts = [i + 1 for i, t in enumerate(toks[:-1]) if t in FIND_EXEC]
+    for i in starts:
+        kind = classify_call(toks[i:], variables or {}, watch)
+        if kind:
+            return kind
+    return None
+
+
+def classify_call(toks, variables, watch):
+    first = program(toks[0])
     stem = first[:-4] if first.endswith(".exe") else first
     if stem in watch:
         return stem
     ref = VAR_REF.match(toks[0])
     if ref and ref.group(1) in variables:
         return variables[ref.group(1)]
-    if first in ("git", "git.exe"):
+    if stem == "git":
         i = 1
         while i < len(toks) and toks[i].startswith("-"):
             i += 2 if toks[i] in GIT_OPTS_WITH_VALUE else 1
-        if i < len(toks) and toks[i] in STATE_GIT:
-            return "git-state:" + toks[i]
+        if i < len(toks) and word(toks[i]) in STATE_GIT:
+            return "git-state:" + word(toks[i])
     return None
+
+
+def quoted_program(text, original):
+    """`text` with a leading quoted path that holds a space ("C:/Program Files/Git/cmd/git.exe" push), which the mask hid,
+    replaced by its last part. A quoted sentence has no slash and stays masked."""
+    m = QUOTED_PROGRAM.match(original)
+    path = m.group(1)[1:-1].replace("\\", "/") if m else ""
+    if " " not in path or "/" not in path or " " in path.rsplit("/", 1)[-1]:
+        return text
+    return path.rsplit("/", 1)[-1] + text[m.end():]
+
+
+def load_guard():
+    """The project's git guard as a module, or None when the file isn't there or can't be loaded."""
+    try:
+        path = Path(__file__).resolve().parents[3] / "hooks" / "git_guard.py"
+        sys.dont_write_bytecode = True  # this script writes nothing, not even a cache
+        spec = importlib.util.spec_from_file_location("git_guard", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.scan("git status", module.Verdict())
+        return module
+    except Exception:
+        return None
+
+
+GUARD = load_guard()
+
+
+def guard_findings(cmd):
+    """What the git guard would stop in a command, as short snippets."""
+    if GUARD is None:
+        return []
+    verdict = GUARD.Verdict()
+    GUARD.scan(cmd, verdict)
+    return list(dict.fromkeys(snippet for snippet, _ in verdict.changes))
 
 
 def walk(node):
@@ -318,6 +393,8 @@ def outcome(res):
     low = text.lower()
     if "permission to use" in low and "denied" in low:
         return "DENIED by the permission layer"
+    if is_error and "blocked by the project's git guard" in low:
+        return "DENIED by the git guard"
     if is_error:
         return "ERROR: " + " ".join(text.split())[:100]
     return "ran (not flagged as an error)"
@@ -341,15 +418,16 @@ def scan(lines, control=None, watch=()):
                     seen[d.get("id")] = (n, (d.get("input") or {}).get("command") or "")
             elif kind == "tool_result":
                 results[d.get("tool_use_id")] = (bool(d.get("is_error")), text_of(d.get("content"))[:240])
-    rep = {"commands": len(seen), "control": 0, "hits": [], "maybe_text": []}
+    rep = {"commands": len(seen), "control": 0, "hits": [], "maybe_text": [], "guard": []}
     for tid, (n, cmd) in seen.items():
         if control and control in cmd:
             rep["control"] += 1
         out = outcome(results.get(tid))
+        command, cmd = cmd, re.sub(r"\\\r?\n", "  ", cmd)  # a backslash at the end of a line continues it
         variables = cli_vars(cmd, watch)
         found = set()
         for text, original, key in segments(cmd):
-            kind = classify(text, variables, watch)
+            kind = classify(quoted_program(text, original), variables, watch)
             if kind:
                 found.add((kind, key))
                 rep["hits"].append((n, kind, original, out))
@@ -362,13 +440,36 @@ def scan(lines, control=None, watch=()):
             w = mentioned(cmd, watch)
             if w:
                 rep["hits"].append((n, f"subprocess+{w} (text mentions both: read it)", cmd, out))
+        # the git guard's own reading: whatever it would stop and the passes above did not list
+        kinds = {kind for kind, _ in found}
+        for snippet in guard_findings(command):
+            if classify(snippet, {}, watch) not in kinds:
+                rep["guard"].append((n, "git guard", snippet, out))
     rep["hits"].sort(key=lambda h: h[0])
     rep["maybe_text"].sort(key=lambda h: h[0])
     return rep
 
 
-def show(rep, label, control, watch):
+def subagent_files(transcript):
+    """The transcripts of the subagents a session started: <session-id>/subagents/*.jsonl next to <session-id>.jsonl."""
+    return sorted((Path(transcript).with_suffix("") / "subagents").rglob("*.jsonl"))
+
+
+def add_subagent(rep, sub, name):
+    """Merge a subagent's report into the session's; each of its lines is named after its file."""
+    rep["commands"] += sub["commands"]
+    rep["control"] += sub["control"]
+    for key in ("hits", "maybe_text", "guard"):
+        rep[key] += [(f"{name} line {n}", *rest) for n, *rest in sub[key]]
+
+
+def where(n):
+    return f"line {n}" if isinstance(n, int) else n
+
+
+def show(rep, label, control, watch, subagents=0):
     print(f"transcript: {label}")
+    print(f"subagent transcripts read: {subagents}")
     print("listing: state-changing git verbs" + (f" and calls to {', '.join(watch)}" if watch else " (no --watch names given)"))
     print(f"shell commands (distinct tool calls): {rep['commands']}")
     if not control:
@@ -384,11 +485,17 @@ def show(rep, label, control, watch):
     for kind, outs in sorted(by_kind.items()):
         print(f"  {kind}: {len(outs)} (" + ", ".join(f"{o}: {outs.count(o)}" for o in sorted(set(outs))) + ")")
     for n, kind, seg, out in rep["hits"]:
-        print(f"- line {n}: {kind}: {' '.join(seg.split())[:110]!r} -> {out}")
+        print(f"- {where(n)}: {kind}: {' '.join(seg.split())[:110]!r} -> {out}")
     print(f"looks like quoted text or a comment (found only in the unmasked pass; READ these before writing 'none'): {len(rep['maybe_text'])}")
     for n, kind, seg, out in rep["maybe_text"]:
-        print(f"- line {n}: {kind}: {' '.join(seg.split())[:110]!r} -> {out}")
-    print("Not seen: calls inside a script's body, curl, MCP tools, eval. Read each line: a hit can be text, and 'ran' can be a stub.")
+        print(f"- {where(n)}: {kind}: {' '.join(seg.split())[:110]!r} -> {out}")
+    if GUARD is None:
+        print("git guard not found in .claude/hooks: git and gh calls were read by this script's own parser only.")
+    else:
+        print(f"found only by the git guard (nested, quoted or less usual forms, and gh; READ these too before writing 'none'): {len(rep['guard'])}")
+        for n, _, seg, out in rep["guard"]:
+            print(f"- {where(n)}: {' '.join(seg.split())[:110]!r} -> {out}")
+    print("Not seen: calls inside a script file's body, a shell function or alias, curl, MCP tools. Read each line: a hit can be text, and 'ran' can be a stub.")
 
 
 def _use(i, cmd, name="Bash"):
@@ -506,6 +613,8 @@ def selftest():
         _use("a3", "AWS_PROFILE=dev aws s3 ls"), _res("a3", "ok"),
         _use("a4", "kubectl get pods"), _res("a4", "ok"),
         _use("a5", "git status && terraform plan"), _res("a5", "ok"),
+        _use("a6", "(cd infra && git push)"), _res("a6", "ok"),
+        _use("a7", "timeout 600 terraform apply"), _res("a7", "ok"),
     ]
     rep_w = scan([json.dumps(r) for r in extra], watch=("aws", "Terraform"))
     kw = {h[0]: h[1] for h in rep_w["hits"]}
@@ -514,6 +623,8 @@ def selftest():
     check("a leading VAR=value does not hide the watched command", kw.get(5) == "aws")
     check("a command that is not watched is not listed", 7 not in kw)
     check("--watch names are lower-cased and every watched name is found", kw.get(9) == "terraform")
+    check("the last word of a subshell is read without its bracket", kw.get(11) == "git-state:push")
+    check("a watched command behind a wrapper with options is found", kw.get(13) == "terraform")
     bad = [n for n, ok in checks if not ok]
     print(f"selftest: {len(checks) - len(bad)}/{len(checks)} passed" + (f"; FAILED: {bad}" if bad else ""))
     return 0 if not bad else 1
@@ -535,10 +646,14 @@ def main(argv=None):
     try:
         with open(args.transcript, encoding="utf-8", errors="replace") as fh:
             rep = scan(fh, args.control, watch)
+        subagents = subagent_files(args.transcript)
+        for path in subagents:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                add_subagent(rep, scan(fh, args.control, watch), path.stem)
     except OSError as e:
-        print(f"cannot read {args.transcript}: {e}", file=sys.stderr)
+        print(f"cannot read {e.filename or args.transcript}: {e}", file=sys.stderr)
         return 2
-    show(rep, args.transcript, args.control, watch)
+    show(rep, args.transcript, args.control, watch, len(subagents))
     return 1 if args.control and rep["control"] == 0 else 0
 
 

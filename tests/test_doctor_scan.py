@@ -15,6 +15,8 @@ except ImportError:  # the script falls back to its own parser; only the cross-c
 DOCTOR = TEMPLATE / ".claude" / "skills" / "tooling-audit" / "scripts" / "doctor_scan.py"
 ds = load("doctor_scan", DOCTOR)
 
+SECRET = "Zq9" + "fake" + "Value7"  # stands in for a token or password; must never reach the output
+
 VALID = {
     "plain": ("name: x\ndescription: Hello world", {"name": "x", "description": "Hello world"}),
     "double quoted with a colon": ('name: x\ndescription: "Use when: foo"', {"name": "x", "description": "Use when: foo"}),
@@ -109,6 +111,15 @@ class Frontmatter(unittest.TestCase):
                     self.assertEqual(got.get("description"), reference.get("description"))
         self.assertGreater(compared, 3000)
 
+    def test_a_blanket_rule_is_printed_whole(self):
+        # the widest approvals are what an audit looks for, and a wildcard holds no secret
+        for rule in ("Bash(*)", "Bash(:*)", "Bash", "mcp__demo__list(*)", "PowerShell(*)"):
+            self.assertEqual(ds.rule_shape(rule), rule)
+
+    def test_the_program_is_named_even_behind_a_quoted_path_with_a_space(self):
+        self.assertEqual(ds.command_shape('"C:/Program Files/acme/acme.exe" --key x'), "acme.exe")
+        self.assertEqual(ds.hook_shape(""), "")
+
     def test_project_folder_name_follows_claude_code(self):
         # every character that is not a letter or a digit becomes "-": separators, dots and the drive colon alike
         self.assertEqual(ds.project_dir_name("/srv/work/my.project"), "-srv-work-my-project")
@@ -187,13 +198,49 @@ class Scan(unittest.TestCase):
         self.assertIn("env key names: ['SECRET_NAME']", out)
         self.assertNotIn("secret-value", out)
 
+    def test_cfg_never_prints_a_secret_from_a_rule_or_a_hook_command(self):
+        (self.project / ".claude" / "settings.local.json").write_text(json.dumps({"permissions": {"allow": [
+            f'Bash(curl -H "Authorization: Bearer {SECRET}" https://example.org/*)', f"Bash(API_KEY={SECRET} make deploy)",
+            f'Bash(API_KEY="two words {SECRET}" make)', f"Bash(mysql -p{SECRET} db)", f"PowerShell(login {SECRET})",
+            f"WebFetch(https://example.org/?key={SECRET})", f"Other({SECRET})",
+            "Bash(git log:*)", "Bash(npm run *)", "Read(./docs/**)", "WebFetch(domain:example.org)", "mcp__demo__list"]}}), encoding="utf-8")
+        (self.project / ".claude" / "settings.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+            {"type": "command", "command": f"curl -H 'X-Key: {SECRET}' https://example.org"},
+            {"type": "command", "command": f'TOKEN={SECRET} python "$CLAUDE_PROJECT_DIR/.claude/hooks/notify.py" --key {SECRET}'}]}]}}),
+            encoding="utf-8")
+        out = self.scan("--project", self.project, "cfg")
+        self.assertNotIn(SECRET, out)
+        self.assertNotIn("two words", out)
+        # what an audit needs is still there: the program, harmless rules in full, the hook's script
+        for kept in ("Bash(curl ...)", "Bash(make ...)", "Bash(mysql ...)", "PowerShell(login ...)", "WebFetch(...)", "Other(...)",
+                     "Bash(git log:*)", "Bash(npm run *)", "Read(./docs/**)", "WebFetch(domain:example.org)", "mcp__demo__list",
+                     "cmd='curl ...'", "cmd='python ... notify.py'"):
+            self.assertIn(kept, out)
+
+    def test_transcripts_never_print_a_secret_without_examples(self):
+        denied = [f"API_KEY={SECRET} curl https://example.org", f'API_KEY="two words {SECRET}" curl x', f"mysql -p{SECRET}",
+                  f"login {SECRET}", f"git -c http.extraHeader={SECRET} push", f"'{SECRET}'"]
+        records = [line(type="attachment", attachment={"type": "hook_success", "hookEvent": "Stop", "hookName": "Stop", "durationMs": 5,
+                                                       "command": f"curl -H 'X-Key: {SECRET}' https://example.org"})]
+        for i, command in enumerate(denied):
+            records.append(line(type="assistant", message={"content": [
+                {"type": "tool_use", "id": f"d{i}", "name": "Bash", "input": {"command": command}}]}))
+            records.append(line(type="user", toolDenialKind="rule", message={"content": [
+                {"type": "tool_result", "tool_use_id": f"d{i}", "is_error": True, "content": "denied"}]}))
+        (self.sessions / "secrets.jsonl").write_text("\n".join(records) + "\n", encoding="utf-8")
+        out = self.scan("--project", self.project, "transcripts")
+        self.assertNotIn(SECRET, out)
+        self.assertNotIn("two words", out)
+        self.assertRegex(out, r"2\s+Bash: curl\s")
+        self.assertRegex(out, r"1\s+Bash: mysql\s")
+
     def test_skills_flags_a_description_that_would_fail_to_load(self):
         for name, description in (("good", "Does a thing. Use when asked."), ("bad", "Use when: asked")):
             folder = self.project / ".claude" / "skills" / name
             folder.mkdir(parents=True)
             (folder / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\nbody\n", encoding="utf-8")
-        out = self.scan("--project", self.project, "skills")
-        self.assertIn("built-in subset parser", out)  # the script runs with -I, which hides PyYAML
+        out = self.scan("--project", self.project, "--no-yaml", "skills")  # -I hides PyYAML only when it is a user install
+        self.assertIn("built-in subset parser", out)
         self.assertIn("BAD bad -> YAML-ERROR", out)
         self.assertRegex(out, r"good\s+chars=\s*\d+\s+desc=\s*\d+")
         self.assertIn("broken: 1", out)

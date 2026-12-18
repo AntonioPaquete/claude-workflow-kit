@@ -41,7 +41,7 @@ python .claude/skills/tooling-audit/scripts/doctor_scan.py cfg
 python .claude/skills/tooling-audit/scripts/doctor_scan.py skills
 ```
 
-`cfg` parse-checks the settings files (a file that fails to parse is ignored wholesale) and prints only the keys an audit needs, never values. `skills` checks that each skill's frontmatter would load (an unquoted `: ` inside a description is the usual silent failure) and estimates the size of the skill listing. Report what they find; don't re-derive it by hand.
+`cfg` parse-checks the settings files (a file that fails to parse is ignored wholesale) and prints only the keys an audit needs. Approved commands and hook commands are cut to the program and its subcommand, because their arguments can hold a token; open the file to see a rule in full, and don't copy a secret from it into the report. `skills` checks that each skill's frontmatter would load (an unquoted `: ` inside a description is the usual silent failure) and estimates the size of the skill listing. Report what they find; don't re-derive it by hand.
 
 ## Step 2 - Redundancy
 
