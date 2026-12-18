@@ -11,9 +11,9 @@ classifies each one. The policy is `git_policy` in .claude/workflow.config.json:
   ask      force a permission prompt for anything that changes state, even in auto mode
   allowed  do nothing
 
-Read-only forms (log, diff, status, branch --list, stash list, config --get, gh pr view, ...) pass
-through to the normal permission flow. Anything the guard can't classify, including git aliases,
-counts as a change: it fails closed. A missing or unreadable config means `never`.
+Read-only forms (log, diff, status, branch --list, stash list, config --get, gh pr view, gh run list,
+...) pass through to the normal permission flow. Anything the guard can't classify, including git and
+gh aliases, counts as a change: it fails closed. A missing or unreadable config means `never`.
 
 Output: nothing (exit 0) when there is no objection; otherwise one PreToolUse JSON decision.
 
@@ -54,6 +54,33 @@ GLOBAL_INFO = {"--version", "-v", "--help", "-h", "--html-path", "--man-path", "
 # `-c key=value` is allowed only for these keys; anything else could define an alias or run a program.
 SAFE_CONFIG = ("color.", "column.", "core.quotepath", "i18n.", "log.", "advice.")
 
+# `gh <group> <action>`: the actions that only read. Every other action, group, alias or extension counts as a change.
+# `gh auth token` is left out on purpose: it prints the login token.
+GH_READS = {
+    "pr": {"view", "list", "diff", "status", "checks"},
+    "issue": {"view", "list", "status"},
+    "repo": {"view", "list"},
+    "release": {"view", "list", "verify", "verify-asset"},
+    "run": {"view", "list", "watch"},
+    "workflow": {"view", "list"},
+    "gist": {"view", "list"},
+    "label": {"list"},
+    "cache": {"list"},
+    "secret": {"list"},
+    "variable": {"get", "list"},
+    "ruleset": {"view", "list", "check"},
+    "project": {"view", "list", "field-list", "item-list"},
+    "org": {"list"},
+    "ssh-key": {"list"},
+    "gpg-key": {"list"},
+    "codespace": {"view", "list"},
+    "extension": {"list", "search"},
+    "alias": {"list"},
+    "config": {"get", "list"},
+    "auth": {"status"},
+}
+GH_READ_COMMANDS = {"search", "status", "browse", "help", "version", "completion", "licenses"}  # no action word, or any action reads
+
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "cmd"}
 EVALS = {"eval", "iex", "invoke-expression"}
 INTERPRETERS = {"python", "python3", "py", "node", "perl", "ruby", "php", "deno", "bun"}
@@ -65,7 +92,8 @@ WRAPPERS = {"env", "sudo", "doas", "command", "builtin", "exec", "nohup", "time"
             "caffeinate", "if", "then", "else", "elif", "while", "until", "do", "!", "start-process",
             "saps", "start", "npx", "direnv", "devbox", "mise", "uv", "poetry", "pipenv", "conda", "run"}
 FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
-CODE_HINT = re.compile(r"""(?<![\w.-])(git|gh)(?:\.exe)?\b["']?[\s,]*["']?((?:-C["',\s]+\S+?["',\s]+)?)([A-Za-z][\w-]*)""", re.I)
+GH_CODE_HINT = re.compile(r"""(?<![\w.-])gh(?:\.exe)?\b["']?[\s,]+["']?([a-z][a-z-]*)(?:["']?[\s,]+["']?([a-z][a-z-]*))?""", re.I)
+CODE_HINT = re.compile(r"""(?<![\w.-])git(?:\.exe)?\b["']?[\s,]*["']?((?:-C["',\s]+\S+?["',\s]+)?)([A-Za-z][\w-]*)""", re.I)
 
 
 class Verdict:
@@ -255,26 +283,47 @@ def classify_git(tokens, verdict):
         verdict.flag(shown, f"this form of `git {sub}` changes state")
 
 
+def gh_reads(group, action):
+    """True if `gh <group> <action>` only reads. A bare group prints its help; `ls` is gh's alias of `list`."""
+    if group in GH_READ_COMMANDS:
+        return True
+    return group in GH_READS and (action is None or ("list" if action == "ls" else action) in GH_READS[group])
+
+
+def gh_api_reads(args):
+    """`gh api` is a GET unless a method or a field says otherwise. Short options may be joined: -XPOST, -ftitle=x, -iXDELETE."""
+    method = "GET"
+    for i, arg in enumerate(args):
+        if arg.split("=", 1)[0] in ("--field", "--raw-field", "--input"):
+            return False
+        if arg.split("=", 1)[0] == "--method":
+            method = arg.split("=", 1)[1] if "=" in arg else "".join(args[i + 1:i + 2])
+        short = re.match(r"-i*([fFX])=?(.*)", arg)
+        if short and short.group(1) in "fF":
+            return False
+        if short:
+            method = short.group(2) or "".join(args[i + 1:i + 2])
+    return method.upper() == "GET"
+
+
 def classify_gh(tokens, verdict):
     shown = " ".join(tokens[:6])
     _, words = options_and_words(tokens[1:], {"-R", "--repo"})
-    if words[:1] == ["pr"]:
-        action = words[1] if len(words) > 1 else None
-        if action not in (None, "view", "list", "diff", "status", "checks"):
-            verdict.flag(shown, f"`gh pr {action}` changes a pull request or the checkout")
-    elif words[:1] == ["api"]:
-        args = tokens[1:]
-        method = "GET"
-        for i, arg in enumerate(args):
-            if arg in ("-X", "--method") and i + 1 < len(args):
-                method = args[i + 1].upper()
-            elif arg.startswith("--method="):
-                method = arg.split("=", 1)[1].upper()
-            elif arg.startswith("-X") and len(arg) > 2:
-                method = arg[2:].upper()
-        if method != "GET" or any(a in ("-f", "-F", "--field", "--raw-field", "--input") or
-                                  a.startswith(("--field=", "--raw-field=", "--input=")) for a in args):
+    if not words:
+        return
+    if tokens[-1] == "--help" and not any(t.startswith("-") for t in tokens[1:-1]):
+        return  # with another option before it, --help could be that option's value
+    if words[0] == "api":
+        if not gh_api_reads(tokens[1:]):
             verdict.flag(shown, "`gh api` with a non-GET method or fields can change a repository")
+        return
+    action = words[1] if len(words) > 1 else None
+    if gh_reads(words[0], action):
+        return
+    if words[0] in GH_READS:
+        verdict.flag(shown, f"`gh {words[0]} {action}` isn't a form the guard knows to be read-only")
+    else:
+        verdict.flag(shown, f"`gh {words[0]}` isn't a command the guard knows to be read-only (an alias or extension?)")
 
 
 # ---------- finding invocations in a command line ----------
@@ -309,12 +358,13 @@ def segments(tokens):
 def scan_code(code, verdict):
     """Heuristic for code strings the guard can't parse as shell (python -c, node -e, ...)."""
     for match in CODE_HINT.finditer(code):
-        program, sub = match.group(1).lower(), match.group(3).lower()
-        if program == "gh":
-            if sub in ("pr", "api"):
-                verdict.flag(f"gh {sub}", "`gh` inside inline code, where the guard can't check its arguments")
-        elif sub not in READ_ONLY:
+        sub = match.group(2).lower()
+        if sub not in READ_ONLY:
             verdict.flag(f"git {sub}", "a git subcommand that isn't read-only, inside inline code")
+    for match in GH_CODE_HINT.finditer(code):
+        group, action = match.group(1).lower(), (match.group(2) or "").lower()
+        if group == "api" or (group in GH_READS and not gh_reads(group, action)):
+            verdict.flag(f"gh {group} {action}".strip(), "`gh` inside inline code, in a form the guard can't tell is read-only")
 
 
 def decode_powershell(value):

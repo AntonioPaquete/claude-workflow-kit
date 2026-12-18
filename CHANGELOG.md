@@ -2,6 +2,15 @@
 
 The version a project was installed from is in its `.claude/workflow-kit-version`. To bring a project up to date, run the installer as a dry run against it, merge what this file lists, then put the new version in that file.
 
+## 1.4.0
+
+Three fixes. What a project merges, in order of importance:
+
+- **Git guard: every `gh` command.** The guard checked only `gh pr` and `gh api`, so `gh release create`, `gh workflow run` and `gh repo delete` ran without an objection although CLAUDE.md forbids releases and job runs. It now knows which `gh <group> <action>` forms only read (`GH_READS`) and counts everything else as a change, including `gh` aliases and extensions, as it already did for git. It also reads joined short options of `gh api` (`-ftitle=x`, `-iX DELETE`), which used to pass. Reads keep passing, `gh pr ls` and `gh <command> --help` now included. New denials to expect: `gh issue create`, `gh run rerun`, `gh run download`, `gh repo clone`, `gh auth token`. Merge: replace `git_guard.py`.
+- **`transcript_calls.py`: missed calls.** The list could say "0" after a real push. It missed a verb at the end of a subshell or `$(...)` (`(cd repo && git push)`), calls behind a wrapper with options (`timeout 600 terraform apply`, `sudo -u x git push`, `npx`, `uv run`), `bash -lc '...'`, a verb with an attached redirection, a continued line, a command after a lone `&`, a quoted program path with a space in it, the Monitor tool, and everything a subagent ran (its transcript is a separate file). All are read now. Each command also goes through the project's `git_guard.py`, and what only the guard recognizes (`gh`, `eval`, `python -c`, `git clone`, ...) is listed apart, so the list is never shorter than what the guard would stop; a test runs the guard's whole list of blocked commands through it. A block by the guard shows as DENIED, not ERROR. Merge: replace the script, and the edit in `session-note/SKILL.md` step 3. It works with an older guard, but then sees less of `gh`.
+- **`doctor_scan.py`: secrets in the output.** `cfg` printed the rules of `settings.local.json` and hook commands with their arguments, and `transcripts` printed the first two words of a denied command, so a token in a header or in `TOKEN=... command` reached the terminal and the transcript. Commands are now cut to the program and its known subcommand (`Bash(curl ...)`, `python ... notify.py`); rules that can't hold a secret (`Bash(git log:*)`, `Bash(*)`, file rules, WebFetch domains) are still printed whole. `--examples` still prints full denied commands, on request. Merge: replace the script, and the edit in `tooling-audit/SKILL.md` step 1.
+- **Tests** for each fix, and one existing test no longer fails where PyYAML is installed for the whole system (`-I` hides only a user install).
+
 ## 1.3.1
 
 Kit tooling and docs only: nothing under `template/` changed except the version file, so projects have nothing to merge beyond recording the new version.

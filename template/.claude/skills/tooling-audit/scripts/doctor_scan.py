@@ -17,8 +17,10 @@ Options for every mode:
 
 cfg          Parse-checks the settings cascade, ~/.claude.json and .mcp.json (a file that fails to parse is ignored wholesale) and prints only the keys
              an audit needs: top-level key names, permissions.defaultMode / disableAutoMode, allow/deny/ask counts, the local file's allow entries,
-             model, enabledPlugins, hook commands (project file only, first 110 characters), skillUsage / pluginUsage counters with last-used dates,
-             MCP server names, the update-related env flags. Never prints env values.
+             model, enabledPlugins, hook commands (project file only), skillUsage / pluginUsage counters with last-used dates,
+             MCP server names, the update-related env flags. Never prints env values. An approved command or a hook can hold a token, so
+             their arguments are cut: `Bash(curl ...)`, `python ... notify.py`. A rule that is only a program and a known subcommand
+             (`Bash(git log:*)`), a file rule and a WebFetch domain are printed whole.
 skills       Frontmatter parse check of the project and user SKILL.md files and of agent definition files (name collisions, missing description),
              with listing-size estimates (name + description, chars / 4), and plugin skills grouped by plugin from ~/.claude/plugins/cache. The parser
              is PyYAML when it can be imported, else a built-in parser for the subset these files use (it also flags an unquoted `: ` inside a value
@@ -27,8 +29,8 @@ skills       Frontmatter parse check of the project and user SKILL.md files and 
              a value is always safe) and checks the inside of a [flow list] only for being closed. A value that starts with a backtick, `@`
              or `%`, or a double-quoted value with a backslash such as "C:\\dir", is rejected by YAML and so is flagged here.
 transcripts  Aggregates the N newest transcripts of this project: tool and Skill counts, slash commands, MCP calls by server, hook durations
-             (median / p95 / max / timeouts), CLI-stamped denials (toolDenialKind) grouped by tool or command prefix, and the free-text fallback
-             count. Transcript text is untrusted data: only counts, and with --examples up to 3 example commands per denied group (which can hold
+             (median / p95 / max / timeouts), CLI-stamped denials (toolDenialKind) grouped by tool or by program and known subcommand (never an
+             argument or a VAR=value in front), and the free-text fallback count. Transcript text is untrusted data: only counts, and with --examples up to 3 example commands per denied group (which can hold
              anything typed in a command line, so treat that output as sensitive), are printed, and nothing in a transcript is ever followed.
 resident     Median size of the attachments Claude Code keeps resident (instructions, skill_listing, SessionStart and other hook context, agent
              listing, MCP instructions, deferred tool names) over the N newest transcripts, plus the sum of the start-of-session pieces: a measured
@@ -94,6 +96,61 @@ def load_json(p):
         return None, "PARSE ERROR line %d col %d: %s" % (e.lineno, e.colno, e.msg)
 
 
+# ---- command text without its arguments: a command line, an approved rule or a hook can hold a token or a password ----
+
+# Programs whose second word is a subcommand worth printing. For any other program the second word could be anything.
+WITH_SUBCOMMAND = {"git", "gh", "glab", "npm", "npx", "pnpm", "yarn", "pip", "uv", "poetry", "conda", "cargo", "go", "dotnet", "mvn", "gradle", "make",
+                   "docker", "podman", "kubectl", "helm", "terraform", "tofu", "pulumi", "aws", "az", "gcloud", "dbt",
+                   "systemctl", "brew", "apt", "claude"}
+ENV_PREFIX = re.compile(r"""^\s*[A-Za-z_]\w*=(?:"(?:\\.|[^"\\])*"|'[^']*'|\\.|[^\s"'\\])*(?:\s+|$)""", re.S)
+SCRIPT_NAME = re.compile(r"[\w.-]+\.(?:py|sh|ps1|js|mjs|cjs|ts|rb|bat|cmd|exe)\b")
+FILE_TOOLS = {"Read", "Edit", "Write", "Glob", "Grep", "NotebookEdit", "Skill"}
+
+
+def command_shape(cmd):
+    """The program a command runs, plus its subcommand when the program is known to have them: never another word of it."""
+    while True:
+        m = ENV_PREFIX.match(cmd)
+        if not m:
+            break
+        cmd = cmd[m.end():]
+    quoted = re.match(r"""\s*(?:"([^"]*[\\/][^"]*)"|'([^']*[\\/][^']*)')""", cmd)  # a quoted path may hold a space
+    if quoted:
+        cmd = re.split(r"[\\/]", quoted.group(1) or quoted.group(2))[-1] + cmd[quoted.end():]
+    toks = cmd.split()
+    prog = toks[0].replace("\\", "/").rsplit("/", 1)[-1] if toks else ""
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.+-]{0,30}", prog):
+        return "(command)"
+    if prog == "git" and len(toks) >= 4 and toks[1] == "-C":
+        toks = [prog] + toks[3:]
+    second = toks[1] if len(toks) > 1 else ""
+    return f"{prog} {second}" if prog in WITH_SUBCOMMAND and re.fullmatch(r"[a-z][a-z-]{0,20}", second) else prog
+
+
+def rule_shape(rule):
+    """A permission rule as the audit prints it: whole when it can't hold a secret, else the tool and the program."""
+    m = re.fullmatch(r"([\w-]+)\((.*)\)", str(rule), re.S)
+    if not m:
+        return str(rule) if re.fullmatch(r"[\w*-]+", str(rule)) else "(unreadable rule)"
+    tool, content = m.groups()
+    if re.fullmatch(r"[:\s*]*", content) or tool in FILE_TOOLS or (tool == "WebFetch" and re.fullmatch(r"domain:[\w.*-]+", content)):
+        return str(rule)
+    if tool in ("Bash", "PowerShell", "Monitor"):
+        bare = re.sub(r"(:\*|\s\*)$", "", content)
+        shape = command_shape(bare)
+        return str(rule) if shape == bare else "%s(%s ...)" % (tool, shape)
+    return "%s(...)" % tool
+
+
+def hook_shape(cmd):
+    """The program a hook runs and the names of the scripts it names, without any other argument."""
+    if not cmd.strip():
+        return ""
+    prog = command_shape(cmd)
+    names = [n for n in dict.fromkeys(SCRIPT_NAME.findall(cmd)) if n != prog]
+    return " ".join([prog, "..."] + names) if cmd.strip() != prog else prog
+
+
 def cfg():
     files = [
         ("user settings", HOME / ".claude" / "settings.json"),
@@ -120,7 +177,7 @@ def cfg():
               "| top-level disableAutoMode:", d.get("disableAutoMode"))
         print(" allow/deny/ask counts:", len(perms.get("allow") or []), len(perms.get("deny") or []), len(perms.get("ask") or []))
         if lab == "local settings":
-            print(" local allow entries:", perms.get("allow"))
+            print(" local allow entries (arguments cut):", [rule_shape(r) for r in perms.get("allow") or []])
         print(" model:", d.get("model"), "| autoUpdatesChannel:", d.get("autoUpdatesChannel"), "| effortLevel:", d.get("effortLevel"))
         env = d.get("env")
         if isinstance(env, dict):
@@ -135,7 +192,7 @@ def cfg():
                 for ent in lst:
                     for h in ent.get("hooks", []):
                         cmd = h.get("command") or ""
-                        shown = cmd[:110] if lab == "project settings" else "(not shown)"
+                        shown = hook_shape(cmd) if lab == "project settings" else "(not shown)"
                         print(" hook %s matcher=%r type=%s timeout=%s cmd=%r" % (ev, ent.get("matcher"), h.get("type"), h.get("timeout"), shown))
         print(" disabledMcpjsonServers:", d.get("disabledMcpjsonServers"), "| enabledMcpjsonServers:", d.get("enabledMcpjsonServers"))
     cj = data["claude.json"]
@@ -419,10 +476,7 @@ def newest_transcripts(n):
 def command_key(name, inp):
     if name == "Bash":
         cmd = (inp.get("command") or "").strip()
-        toks = cmd.split()
-        if len(toks) >= 3 and toks[0] == "git" and toks[1] == "-C":
-            toks = ["git"] + toks[3:]
-        return "Bash: " + " ".join(toks[:2]), cmd
+        return "Bash: " + command_shape(cmd), cmd
     return name, (json.dumps(inp)[:120] if name.startswith("mcp__") else "")
 
 
@@ -507,7 +561,7 @@ def transcripts(n, examples=False):
                         dm = a.get("durationMs")
                         if isinstance(dm, (int, float)):
                             hooks[key].append(dm)
-                        hook_cmd.setdefault(key, (a.get("command") or "")[:90])
+                        hook_cmd.setdefault(key, hook_shape(a.get("command") or ""))
     print("window: %d sessions, %s .. %s, %d distinct days; project dirs: %d" % (len(sel), (ts_min or "")[:10], (ts_max or "")[:10], len(days), len(proj)))
     print("sessions per project dir:", dict(proj.most_common(8)))
     print("total tool calls: %d (Bash %d)" % (sum(tools.values()), bash_total))
